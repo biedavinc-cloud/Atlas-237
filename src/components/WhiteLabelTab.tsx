@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, Clock, Copy, Globe, Loader2, Mail, Palette, RefreshCw, Trash2, XCircle } from 'lucide-react';
+import { CheckCircle2, Clock, Copy, Globe, ImageIcon, Loader2, Mail, Palette, RefreshCw, Trash2, Upload, XCircle } from 'lucide-react';
+import { supabase } from '@/lib/supabase';
+import { injectBrandColor, setFavicon } from '@/lib/tenantHost';
 import { callFunction } from '@/lib/functions';
 import { usePlanAccess } from '@/lib/plans';
 import { useAuth } from '@/context/AuthContext';
@@ -67,7 +69,9 @@ function CopyBtn({ text }: { text: string }) {
 export function WhiteLabelTab({ language }: { language: string }) {
   const fr = language === 'fr';
   const { hasFeature } = usePlanAccess();
-  const { profile, refreshOrg } = useAuth();
+  const { profile, organization, refreshOrg } = useAuth();
+  const [favBusy, setFavBusy] = useState(false);
+  const [showFavUrl, setShowFavUrl] = useState(false);
   const canManage = profile?.role === 'owner' || profile?.role === 'admin';
   const [s, setS] = useState<Settings | null>(null);
   const [loading, setLoading] = useState(true);
@@ -102,7 +106,38 @@ export function WhiteLabelTab({ language }: { language: string }) {
     const r = await callFunction<{ settings: Settings }>('white-label', { action, lang: language, ...extra });
     setBusy(null);
     setMsg({ area, ok: r.ok, text: r.msg || (r.ok ? 'OK' : 'Error') });
-    if (r.ok && r.settings) { apply(r.settings); if (area === 'brand') refreshOrg?.(); }
+    if (r.ok && r.settings) {
+      apply(r.settings);
+      if (area === 'brand') {
+        // Show the new colour and tab icon right away, without a reload.
+        injectBrandColor(r.settings.brand_color);
+        if (r.settings.favicon_url) setFavicon(r.settings.favicon_url);
+        refreshOrg?.();
+      }
+    }
+  }
+
+  // Tab icon as an image file: uploaded to the public "branding" bucket under
+  // logos/<org>/ (the storage policy only lets members write their own org's
+  // folder), then saved like the logo. A new file name busts browser caches.
+  async function uploadFavicon(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !organization) return;
+    const okType = ['image/png', 'image/svg+xml', 'image/x-icon', 'image/vnd.microsoft.icon', 'image/webp', 'image/jpeg'].includes(file.type);
+    if (!okType) { setMsg({ area: 'brand', ok: false, text: fr ? 'Format non pris en charge : PNG, SVG, ICO, WEBP ou JPG.' : 'Unsupported format: PNG, SVG, ICO, WEBP or JPG.' }); return; }
+    if (file.size > 512 * 1024) { setMsg({ area: 'brand', ok: false, text: fr ? 'Image trop lourde (512 Ko maximum).' : 'Image too large (512 KB max).' }); return; }
+    setFavBusy(true);
+    setMsg(null);
+    const ext = (file.name.split('.').pop() || 'png').toLowerCase().replace(/[^a-z0-9]/g, '') || 'png';
+    const path = `logos/${organization.id}/favicon-${Date.now()}.${ext}`;
+    const { error } = await supabase.storage.from('branding').upload(path, file, { contentType: file.type, cacheControl: '31536000', upsert: false });
+    if (error) { setFavBusy(false); setMsg({ area: 'brand', ok: false, text: (fr ? 'Envoi impossible : ' : 'Upload failed: ') + error.message }); return; }
+    const url = supabase.storage.from('branding').getPublicUrl(path).data.publicUrl;
+    const next = { ...brand, favicon_url: url };
+    setBrand(next);
+    setFavBusy(false);
+    await act('brand', 'save_branding', next);
   }
 
   if (!hasFeature('whiteLabel')) {
@@ -136,7 +171,22 @@ export function WhiteLabelTab({ language }: { language: string }) {
             <label className="text-sm font-medium text-ink-700" htmlFor="wl-color">{fr ? 'Couleur principale' : 'Main colour'}</label>
             <div className="mt-1 flex gap-2"><input id="wl-color" type="color" className="h-10 w-14 cursor-pointer rounded-lg border border-ink-200" value={brand.brand_color} onChange={(e) => setBrand({ ...brand, brand_color: e.target.value })} /><input className="input font-mono" value={brand.brand_color} onChange={(e) => setBrand({ ...brand, brand_color: e.target.value })} aria-label="Hex" /></div>
           </div>
-          <div><label className="text-sm font-medium text-ink-700" htmlFor="wl-fav">{fr ? 'Icône d’onglet (URL https, PNG/SVG)' : 'Tab icon (https URL, PNG/SVG)'}</label><input id="wl-fav" className="input mt-1" placeholder="https://…/favicon.png" value={brand.favicon_url} onChange={(e) => setBrand({ ...brand, favicon_url: e.target.value })} /></div>
+          <div>
+            <span className="text-sm font-medium text-ink-700">{fr ? 'Icône d’onglet (favicon)' : 'Tab icon (favicon)'}</span>
+            <div className="mt-1 flex items-center gap-3">
+              <span className="flex h-10 w-10 flex-none items-center justify-center overflow-hidden rounded-lg border border-ink-200 bg-white">
+                {brand.favicon_url ? <img src={brand.favicon_url} alt="" className="h-7 w-7 object-contain" /> : <ImageIcon size={18} className="text-ink-300" />}
+              </span>
+              <label className={`btn-secondary btn-sm cursor-pointer ${disabled || favBusy ? 'pointer-events-none opacity-60' : ''}`}>
+                {favBusy ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />} {fr ? 'Choisir une image' : 'Choose an image'}
+                <input type="file" accept="image/png,image/svg+xml,image/x-icon,image/vnd.microsoft.icon,image/webp,image/jpeg,.ico" className="sr-only" onChange={uploadFavicon} disabled={disabled || favBusy} />
+              </label>
+              {brand.favicon_url && <button type="button" className="text-xs text-error-700 hover:underline" disabled={disabled} onClick={() => setBrand({ ...brand, favicon_url: '' })}>{fr ? 'Retirer' : 'Remove'}</button>}
+            </div>
+            <p className="mt-1 text-xs text-ink-500">{fr ? 'Carré, PNG ou SVG conseillé (64 × 64 px ou plus), 512 Ko max.' : 'Square, PNG or SVG recommended (64 × 64 px or more), 512 KB max.'}{' '}
+              <button type="button" className="font-medium text-primary-700 hover:underline" onClick={() => setShowFavUrl((v) => !v)}>{fr ? 'ou coller un lien' : 'or paste a link'}</button></p>
+            {showFavUrl && <input id="wl-fav" className="input mt-1" placeholder="https://…/favicon.png" aria-label={fr ? 'Lien de l’icône' : 'Icon link'} value={brand.favicon_url} onChange={(e) => setBrand({ ...brand, favicon_url: e.target.value })} />}
+          </div>
           <div><label className="text-sm font-medium text-ink-700" htmlFor="wl-sup">{fr ? 'E-mail du support (affiché à vos utilisateurs)' : 'Support e-mail (shown to your users)'}</label><input id="wl-sup" type="email" className="input mt-1" value={brand.support_email} onChange={(e) => setBrand({ ...brand, support_email: e.target.value })} /></div>
         </div>
         <label className="mt-4 flex items-center gap-2 text-sm text-ink-700"><input type="checkbox" checked={brand.hide_platform_branding} onChange={(e) => setBrand({ ...brand, hide_platform_branding: e.target.checked })} /> {fr ? 'Masquer toute mention de la plateforme (Atlas, Liafrik) sur votre domaine et dans vos e-mails' : 'Hide every platform mention (Atlas, Liafrik) on your domain and in your e-mails'}</label>
