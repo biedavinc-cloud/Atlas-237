@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import type { Factor } from '@supabase/supabase-js';
-import { Bell, ScrollText, CreditCard, Gauge, Sparkles, ArrowRight, CheckCircle2, Loader2, Upload, ShieldCheck, Building2, User, Lock, Image as ImageIcon, Smartphone, Monitor } from 'lucide-react';
+import { Bell, ScrollText, CreditCard, Gauge, Sparkles, ArrowRight, CheckCircle2, Loader2, Upload, ShieldCheck, Building2, User, Lock, Image as ImageIcon, Smartphone, Monitor, Globe } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { supabase } from '@/lib/supabase';
 import { askAtlas } from '@/lib/askAtlas';
@@ -15,13 +15,14 @@ import { PspCheckoutModal } from '@/components/PspCheckoutModal';
 import { PageHeader, Badge, StatCard } from '@/components/ui';
 import { EmptyState } from '@/components/EmptyState';
 import { UpgradeGate } from '@/components/UpgradeGate';
+import { WhiteLabelTab } from '@/components/WhiteLabelTab';
 import { BrandLogo } from '@/components/BrandLogos';
 import { Loading } from '@/components/Loading';
 import { AtlasMark } from '@/components/AtlasMark';
 import { COUNTRIES, CURRENCIES, TIMEZONES } from '@/lib/i18n-countries';
 import { fetchRoles, createRole, deleteRole, setRolePermissions, fetchPermissions, MODULES, ACTIONS, type RbacRole, type PermissionModule, type PermissionAction } from '@/lib/rbac';
-import { usePlanAccess, PLAN_PRICES } from '@/lib/plans';
-import type { Notification, AuditLog, Organization, Profile } from '@/types';
+import { usePlanAccess, PLAN_PRICES, isContactSalesPlan } from '@/lib/plans';
+import type { Notification, AuditLog, Organization, Profile, Plan } from '@/types';
 import type { Language } from '@/lib/i18n';
 
 export function NotificationsPage() {
@@ -160,14 +161,15 @@ export function SettingsPage() {
   // ?tab=profile (account menu → "My profile") opens a specific tab directly.
   const [settingsParams] = useSearchParams();
   const initialTab = settingsParams.get('tab');
-  const [activeTab, setActiveTab] = useState<'account' | 'profile' | 'branding' | 'roles' | 'security' | 'ai'>(
-    initialTab === 'profile' || initialTab === 'branding' || initialTab === 'roles' || initialTab === 'security' || initialTab === 'ai' ? initialTab : 'account'
+  const [activeTab, setActiveTab] = useState<'account' | 'profile' | 'branding' | 'whitelabel' | 'roles' | 'security' | 'ai'>(
+    initialTab === 'profile' || initialTab === 'branding' || initialTab === 'whitelabel' || initialTab === 'roles' || initialTab === 'security' || initialTab === 'ai' ? initialTab : 'account'
   );
 
   const tabs = [
     { key: 'account' as const, label: language === 'fr' ? 'Compte' : 'Account', icon: Building2 },
     { key: 'profile' as const, label: language === 'fr' ? 'Profil' : 'Profile', icon: User },
     { key: 'branding' as const, label: language === 'fr' ? 'Branding' : 'Branding', icon: ImageIcon },
+    { key: 'whitelabel' as const, label: language === 'fr' ? 'Marque blanche' : 'White label', icon: Globe },
     { key: 'roles' as const, label: language === 'fr' ? 'Rôles & Permissions' : 'Roles & Permissions', icon: ShieldCheck },
     { key: 'security' as const, label: language === 'fr' ? 'Sécurité' : 'Security', icon: Lock },
     { key: 'ai' as const, label: language === 'fr' ? 'Assistant IA' : 'AI Assistant', icon: Sparkles },
@@ -194,6 +196,7 @@ export function SettingsPage() {
         {activeTab === 'account' && <AccountTab language={language} organization={organization} onSave={refreshOrg} />}
         {activeTab === 'profile' && <ProfileTab language={language} profile={profile} />}
         {activeTab === 'branding' && <BrandingTab language={language} organization={organization} onSave={refreshOrg} />}
+        {activeTab === 'whitelabel' && <WhiteLabelTab language={language} />}
         {activeTab === 'roles' && <RolesPermissionsTab language={language} organization={organization} />}
         {activeTab === 'security' && <SecurityTab language={language} organization={organization} onSave={refreshOrg} />}
         {activeTab === 'ai' && <AIProviderTab language={language} organization={organization} onSave={refreshOrg} />}
@@ -1016,7 +1019,7 @@ export function BillingPage() {
     { name: PLAN_PRICES.starter.label, key: 'starter', price: PLAN_PRICES.starter.monthly, annualPrice: PLAN_PRICES.starter.annual, features: [L('5 employés IA', '5 AI employees'), L('3 utilisateurs', '3 users'), L('Contacts illimités', 'Unlimited contacts'), L('Pipelines de ventes', 'Sales pipelines'), L('Export de données', 'Data export')] },
     { name: PLAN_PRICES.growth.label, key: 'growth', price: PLAN_PRICES.growth.monthly, annualPrice: PLAN_PRICES.growth.annual, features: [L('15 employés IA', '15 AI employees'), L('10 utilisateurs', '10 users'), L('Devis, factures & tickets', 'Quotes, invoices & tickets'), L('Workflows automatisés', 'Workflow automation'), L('API, webhooks & support prioritaire', 'API, webhooks & priority support'), L('Demandes d’avis clients', 'Customer review requests')] },
     { name: PLAN_PRICES.pro.label, key: 'pro', price: PLAN_PRICES.pro.monthly, annualPrice: PLAN_PRICES.pro.annual, features: [L('Employés IA illimités', 'Unlimited AI employees'), L('25 utilisateurs', '25 users'), L('Analytique avancée & insights IA', 'Advanced analytics & AI insights'), L('Tableaux de bord & base de connaissances', 'Custom dashboards & knowledge base'), L('SSO / SAML + délais SLA tickets', 'SSO / SAML + ticket SLA timers'), L('Contacts masqués, portefeuilles & distribution', 'Hidden contacts, portfolios & distribution'), L('Activité client en direct + adresse dédiée', 'Live customer activity + dedicated address')] },
-    { name: PLAN_PRICES.enterprise.label, key: 'enterprise', price: PLAN_PRICES.enterprise.monthly, annualPrice: PLAN_PRICES.enterprise.annual, features: [L('Tout Pro inclus', 'Everything in Pro'), L('Utilisateurs illimités', 'Unlimited users'), L('Gestionnaire dédié', 'Dedicated manager'), L('Accompagnement à la mise en place', 'Onboarding support')] },
+    { name: PLAN_PRICES.enterprise.label, key: 'enterprise', price: PLAN_PRICES.enterprise.monthly, annualPrice: PLAN_PRICES.enterprise.annual, features: [L('Accès complet à tous les modules', 'Full access to every module'), L('Marque blanche : votre domaine et vos e-mails', 'White label: your domain and e-mails'), L('Utilisateurs illimités', 'Unlimited users'), L('Gestionnaire dédié', 'Dedicated manager')] },
   ] as const;
 
   // refreshOrg isn't memoised in AuthContext; run once on mount only.
@@ -1112,6 +1115,27 @@ export function BillingPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {plans.map(plan => {
           const isCurrent = plan.key === currentPlan;
+          // Enterprise: no public price, no self-serve checkout — priced by the sales team.
+          if (isContactSalesPlan(plan.key as Plan)) {
+            return (
+              <div key={plan.name} className={`card p-6 ${isCurrent ? 'border-primary-300 ring-2 ring-primary-100' : ''}`}>
+                <div className="flex items-center justify-between">
+                  <h3 className="font-bold text-ink-800">{plan.name}</h3>
+                  {isCurrent && <span className="rounded-full bg-primary-100 px-2 py-0.5 text-xs font-medium text-primary-700">{lang === 'fr' ? 'Plan actuel' : 'Current plan'}</span>}
+                </div>
+                <p className="text-2xl font-bold text-ink-900 mt-2">{lang === 'fr' ? 'Sur devis' : 'Custom pricing'}</p>
+                <p className="text-xs text-ink-400">{isCurrent ? (lang === 'fr' ? 'Contrat géré avec notre équipe commerciale' : 'Contract managed with our sales team') : (lang === 'fr' ? 'Tarif fixé avec vous' : 'Priced with you')}</p>
+                <ul className="mt-4 space-y-2">
+                  {plan.features.map(f => (
+                    <li key={f} className="text-sm text-ink-600 flex items-start gap-2"><CheckCircle2 size={14} className="text-success-500 mt-0.5 flex-shrink-0" /> {f}</li>
+                  ))}
+                </ul>
+                <Link to={lang === 'fr' ? '/contact-sales' : '/en/contact-sales'} className="btn-sm w-full mt-4 rounded-lg font-medium inline-flex items-center justify-center gap-1.5 bg-ink-950 text-white hover:bg-ink-800">
+                  {lang === 'fr' ? 'Contacter les ventes' : 'Contact sales'}
+                </Link>
+              </div>
+            );
+          }
           const displayPrice = billingCycle === 'annual' ? plan.annualPrice : plan.price;
           const perMonthEquivalent = billingCycle === 'annual' ? (plan.annualPrice / 12).toFixed(0) : null;
           return (

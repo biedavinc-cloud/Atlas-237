@@ -26,6 +26,8 @@ const INVOICE: AppUse = { fr: 'Factures → lien de paiement', en: 'Invoices →
 const DOCS: AppUse = { fr: 'Devis et factures → envoi par email', en: 'Quotes & invoices → send by email', to: '/app/invoices' };
 const CALL: AppUse = { fr: 'Fiche contact / lead → Appeler', en: 'Contact / lead record → Call', to: '/app/contacts' };
 const LIVE: AppUse = { fr: 'Activité en direct + timeline du contact', en: 'Live activity + contact timeline', to: '/app/live' };
+const SYNC: AppUse = { fr: 'Synchronisation : contacts, commandes, produits, stock', en: 'Sync: contacts, orders, products, stock', to: '/app/orders' };
+const ORDERS: AppUse = { fr: 'Commandes (créées automatiquement)', en: 'Orders (created automatically)', to: '/app/orders' };
 const TICKETS: AppUse = { fr: 'Tickets support → escalade', en: 'Support tickets → escalate', to: '/app/support' };
 
 export const APP_USAGE: Record<string, AppUse[]> = {
@@ -36,7 +38,7 @@ export const APP_USAGE: Record<string, AppUse[]> = {
   twilio: [CONTACT, LEAD, CALL, WORKFLOWS],
   aircall: [CALL, LIVE],
   ringover: [LIVE],
-  zanldo: [LIVE],
+  zanldo: [LIVE, ORDERS],
   trading_platform: [LIVE],
   custom_events: [LIVE],
   stripe: [INVOICE, WORKFLOWS],
@@ -46,7 +48,7 @@ export const APP_USAGE: Record<string, AppUse[]> = {
   telegram: [WORKFLOWS],
   mailchimp: [CONTACT, LEAD, WORKFLOWS],
   hubspot: [CONTACT, LEAD, WORKFLOWS],
-  shopify: [CONTACT, WORKFLOWS],
+  shopify: [SYNC, CONTACT, WORKFLOWS],
   woocommerce: [CONTACT, WORKFLOWS],
   freshdesk: [TICKETS, WORKFLOWS],
   mollie: [INVOICE, WORKFLOWS],
@@ -65,8 +67,8 @@ export const APP_PURPOSE: Record<string, { fr: string; en: string }> = {
   twilio: { fr: 'SMS et appels depuis la fiche, même quand le numéro est masqué (appel relayé, enregistrement possible).', en: 'Texts and calls from the record, even when the number is hidden (bridged call, optional recording).' },
   aircall: { fr: 'Appelez depuis la fiche via votre app Aircall ; appels et enregistrements arrivent sur la timeline.', en: 'Call from the record through your Aircall app; calls and recordings land on the timeline.' },
   ringover: { fr: 'Les appels Ringover et leurs enregistrements arrivent sur la fiche du client.', en: 'Ringover calls and their recordings land on the customer record.' },
-  zanldo: { fr: 'Commandes et avis de votre boutique Zanldo en direct dans Atlas.', en: 'Orders and reviews from your Zanldo store, live in Atlas.' },
-  trading_platform: { fr: 'Dépôts, retraits et ordres de vos clients en direct, via votre pont ou votre back-office.', en: "Your clients' deposits, withdrawals and trades live, through your bridge or back office." },
+  zanldo: { fr: 'Commandes (créées dans Atlas) et avis de votre boutique Zanldo, en direct.', en: 'Orders (created in Atlas) and reviews from your Zanldo store, live.' },
+  trading_platform: { fr: 'MetaTrader 5/4, cTrader ou votre back-office : comptes ouverts, dépôts, retraits, ordres, premier dépôt (FTD) et dépôts nets sur chaque fiche client.', en: 'MetaTrader 5/4, cTrader or your back office: accounts opened, deposits, withdrawals, trades, first deposit (FTD) and net deposits on every client record.' },
   custom_events: { fr: 'Toute app qui sait envoyer un webhook peut pousser ses événements clients vers Atlas.', en: 'Any app that can send a webhook can push customer events to Atlas.' },
   stripe: { fr: 'Générez un lien de paiement Stripe (Checkout) pour une facture.', en: 'Generate a Stripe Checkout payment link for an invoice.' },
   paystack: { fr: 'Générez un lien de paiement Paystack pour une facture.', en: 'Generate a Paystack payment link for an invoice.' },
@@ -75,7 +77,7 @@ export const APP_PURPOSE: Record<string, { fr: string; en: string }> = {
   telegram: { fr: 'Recevez des alertes Telegram quand un workflow tourne.', en: 'Get Telegram alerts when a workflow runs.' },
   mailchimp: { fr: 'Ajoutez un contact à une audience Mailchimp en un clic.', en: 'Add a contact to a Mailchimp audience in one click.' },
   hubspot: { fr: 'Poussez un contact Atlas vers HubSpot.', en: 'Push an Atlas contact to HubSpot.' },
-  shopify: { fr: 'Créez le client dans votre boutique Shopify.', en: 'Create the customer in your Shopify store.' },
+  shopify: { fr: 'Clients, commandes, produits et stocks synchronisés ; création de clients Shopify depuis Atlas.', en: 'Customers, orders, products and stock synced; create Shopify customers from Atlas.' },
   woocommerce: { fr: 'Créez le client dans votre boutique WooCommerce.', en: 'Create the customer in your WooCommerce store.' },
   freshdesk: { fr: 'Escaladez un ticket Atlas vers Freshdesk.', en: 'Escalate an Atlas ticket to Freshdesk.' },
   mollie: { fr: 'Générez un lien de paiement Mollie pour une facture.', en: 'Generate a Mollie payment link for an invoice.' },

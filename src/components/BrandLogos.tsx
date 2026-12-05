@@ -32,6 +32,8 @@
 /** Providers with a real logo file in public/brand-logos/ — see category 0 above. */
 const IMAGE_LOGOS: Record<string, string> = {
   trello: '/brand-logos/trello.png',
+  // Official Zanldo mark (zanldo.com/brand/zanldo-icon.png), squared to 128px.
+  zanldo: '/brand-logos/zanldo.png',
   asana: '/brand-logos/asana.png',
   notion: '/brand-logos/notion.png',
   docusign: '/brand-logos/docusign.png',
@@ -381,10 +383,9 @@ export function BrandLogo({ provider, size = 24, className = '' }: BrandLogoProp
         </svg>
       );
     case 'ringover':
-    case 'zanldo':
     case 'trading_platform':
     case 'custom_events': {
-      const m: Record<string, [string, string]> = { ringover: ['R', '#2BB673'], zanldo: ['Z', '#F97316'], trading_platform: ['FX', '#0F766E'], custom_events: ['{ }', '#334155'] };
+      const m: Record<string, [string, string]> = { ringover: ['R', '#2BB673'], trading_platform: ['FX', '#0F766E'], custom_events: ['{ }', '#334155'] };
       const [t, c] = m[provider];
       return (
         <svg viewBox="0 0 24 24" style={s} className={className} aria-label={provider}>

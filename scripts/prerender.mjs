@@ -94,4 +94,16 @@ done.push(page({
   body: `${nav('en')}<h1>The online CRM built in Africa, ready for the world</h1><p>Contacts, pipeline, quotes and invoices, mobile money payment links, WhatsApp and SMS from the record, call-center tools and Ask Atlas AI. 14-day free trial, no card.</p><ul>${SEO_PAGES.filter((p) => p.lang === 'en').map((p) => `<li><a href="${p.path}">${esc(p.h1)}</a></li>`).join('')}</ul>`,
 }));
 
+// Enterprise "Contact sales" (no public price).
+for (const lang of ['fr', 'en']) {
+  const fr = lang === 'fr';
+  done.push(page({
+    path: fr ? '/contact-sales' : '/en/contact-sales', lang,
+    title: fr ? 'Contacter les ventes — Atlas Enterprise' : 'Contact sales — Atlas Enterprise',
+    description: fr ? 'Atlas Enterprise : accès complet, marque blanche (votre domaine, vos e-mails), utilisateurs illimités. Tarif fixé avec notre équipe commerciale.' : 'Atlas Enterprise: full access, white label (your domain, your e-mails), unlimited users. Pricing set with our sales team.',
+    alternates: [['fr', '/contact-sales'], ['en', '/en/contact-sales'], ['x-default', '/contact-sales']],
+    body: `${nav(lang)}<h1>${fr ? 'Un tarif fixé avec vous' : 'Pricing set with you'}</h1><p>${fr ? 'Enterprise n’a pas de prix public : accès complet à tous les modules, marque blanche sur votre propre domaine, e-mails envoyés depuis votre domaine, utilisateurs illimités et accompagnement dédié.' : 'Enterprise has no public price: full access to every module, white label on your own domain, e-mails sent from your own domain, unlimited users and dedicated support.'}</p><p><a href="mailto:sales@liafrik.com">sales@liafrik.com</a></p>`,
+  }));
+}
+
 console.log(`prerender: ${done.length} pages`);

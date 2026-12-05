@@ -42,3 +42,7 @@ verify_jwt = false
 # Called by the Cloudflare Email Worker with the shared INBOUND_EMAIL_SECRET.
 [functions.email-inbound]
 verify_jwt = false
+
+# Public "Contact sales" form: no account needed (honeypot + per-IP limit).
+[functions.sales-inquiry]
+verify_jwt = false

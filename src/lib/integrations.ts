@@ -13,9 +13,16 @@ export function useConnectedProviders() {
 
   useEffect(() => {
     let cancelled = false;
-    supabase.from('integrations').select('provider').eq('status', 'connected').then(({ data }) => {
+    Promise.all([
+      supabase.from('integrations').select('provider').eq('status', 'connected'),
+      // White label (Enterprise): a verified sending domain lets Atlas send
+      // e-mails from the org's own address without a Resend app of theirs.
+      supabase.from('org_white_label').select('email_status').maybeSingle(),
+    ]).then(([{ data }, { data: wl }]) => {
       if (cancelled) return;
-      setConnected(new Set((data || []).map((d: { provider: string }) => d.provider)));
+      const set = new Set((data || []).map((d: { provider: string }) => d.provider));
+      if ((wl as { email_status?: string } | null)?.email_status === 'verified') set.add('resend');
+      setConnected(set);
       setLoading(false);
     });
     return () => { cancelled = true; };

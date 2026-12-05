@@ -119,7 +119,7 @@ function Content({ page, lang }: { page: LegalPage; lang: 'en' | 'fr' | 'es' | '
           {h2(fr ? 'Acceptation des conditions' : 'Acceptance of Terms', '')}
           <p>{fr ? 'En utilisant Atlas CRM, vous acceptez les présentes conditions. Si vous n\'acceptez pas, n\'utilisez pas le service.' : 'By using Atlas CRM, you agree to these terms. If you do not agree, do not use the service.'}</p>
           {h2(fr ? 'Essai et abonnement' : 'Trial and Subscription', '')}
-          <p>{fr ? 'Un essai gratuit de 14 jours est offert. Après l\'essai, un abonnement payant est requis (19 $, 49 $, 119 $ ou 219 $ par mois, ou dix fois ce montant par an). L\'accès est suspendu si le paiement n\'est pas effectué.' : 'A 14-day free trial is offered. After the trial, a paid subscription is required ($19, $49, $119 or $219 per month, or ten times that per year). Access is suspended if payment is not made.'}</p>
+          <p>{fr ? 'Un essai gratuit de 14 jours est offert. Après l\'essai, un abonnement payant est requis (19 $, 49 $ ou 119 $ par mois, ou dix fois ce montant par an ; le plan Enterprise est facturé au tarif convenu avec notre équipe commerciale). L\'accès est suspendu si le paiement n\'est pas effectué.' : 'A 14-day free trial is offered. After the trial, a paid subscription is required ($19, $49 or $119 per month, or ten times that per year; the Enterprise plan is billed at the price agreed with our sales team). Access is suspended if payment is not made.'}</p>
           {h2(fr ? 'Utilisation acceptable' : 'Acceptable Use', '')}
           <p>{fr ? 'Vous vous engagez à ne pas utiliser la plateforme à des fins illégales ou abusives.' : 'You agree not to use the platform for illegal or abusive purposes.'}</p>
           {h2(fr ? 'Limitation de responsabilité' : 'Limitation of Liability', '')}
@@ -174,7 +174,7 @@ function Content({ page, lang }: { page: LegalPage; lang: 'en' | 'fr' | 'es' | '
       return (
         <>
           {h2(fr ? 'Nos tarifs' : 'Our Pricing', '')}
-          <ul><li>Starter — $19/{fr ? 'mois' : 'mo'}</li><li>Growth — $49/{fr ? 'mois' : 'mo'}</li><li>Pro — $119/{fr ? 'mois' : 'mo'}</li><li>Enterprise — $219/{fr ? 'mois' : 'mo'}</li></ul>
+          <ul><li>Starter — $19/{fr ? 'mois' : 'mo'}</li><li>Growth — $49/{fr ? 'mois' : 'mo'}</li><li>Pro — $119/{fr ? 'mois' : 'mo'}</li><li>Enterprise — {fr ? <>sur devis (<a href="/contact-sales">contacter les ventes</a>)</> : <>custom pricing (<a href="/en/contact-sales">contact sales</a>)</>}</li></ul>
           <p>{fr ? 'Essai gratuit de 14 jours. Sans carte bancaire. Paiement via Flutterwave, Paystack, PayUnit (Mobile Money) ou Paddle selon votre région.' : '14-day free trial. No credit card. Payment via Flutterwave, Paystack, PayUnit (Mobile Money), or Paddle, depending on your region.'}</p>
           <Link to="/auth" className="btn-primary btn-sm mt-4 inline-flex">{fr ? 'Commencer' : 'Get started'}</Link>
         </>

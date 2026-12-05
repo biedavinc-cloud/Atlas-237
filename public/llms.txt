@@ -5,7 +5,7 @@
 Atlas CRM combines core CRM functionality (contacts, leads, deals, invoices, tickets, knowledge base) with an integrated AI assistant (Ask Atlas), real workflow automation, and a marketplace of real, working integrations (payments, messaging, e-commerce, support platforms).
 
 ## Pricing
-Four flat monthly plans per organization, in USD: Starter ($19), Growth ($49), Pro ($119), Enterprise ($219). All plans include a 14-day free trial, no credit card required. Full details: https://atlas.liafrik.com/legal/pricing
+Flat monthly plans per organization, in USD: Starter ($19), Growth ($49), Pro ($119). Enterprise (full access, white label: own domain and own e-mail domain) is priced with the sales team: https://atlas.liafrik.com/contact-sales All plans include a 14-day free trial, no credit card required. Full details: https://atlas.liafrik.com/legal/pricing
 
 ## Key pages
 - Homepage: https://atlas.liafrik.com/

@@ -13,8 +13,12 @@ export const DEMO_DB_KEY = 'atlas-demo-db-v1';
 function detect(): boolean {
   try {
     if (typeof window === 'undefined') return false;
-    if (window.location.pathname === '/demo' || window.location.pathname.startsWith('/demo/') || window.location.pathname === '/en/demo') {
+    const path = window.location.pathname;
+    if (path === '/demo' || path.startsWith('/demo/') || path === '/en/demo' || path.startsWith('/en/demo/')) {
       sessionStorage.setItem(FLAG, '1');
+      // The URL says which language the visitor picked: apply it before the
+      // demo client seeds its data (it reads atlas-lang at module load).
+      localStorage.setItem('atlas-lang', path.startsWith('/en/') ? 'en' : 'fr');
     }
     return sessionStorage.getItem(FLAG) === '1';
   } catch {

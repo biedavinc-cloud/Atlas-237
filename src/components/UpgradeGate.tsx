@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom';
 import { Lock, ArrowRight } from 'lucide-react';
 import type { Plan } from '@/types';
-import { PLAN_PRICES } from '@/lib/plans';
+import { PLAN_PRICES, isContactSalesPlan } from '@/lib/plans';
 
 interface UpgradeGateProps {
   language: string;
@@ -24,6 +24,7 @@ const PLAN_LABEL: Record<Plan, string> = {
 export function UpgradeGate({ language, feature, minPlan }: UpgradeGateProps) {
   const fr = language === 'fr';
   const price = PLAN_PRICES[minPlan];
+  const sales = isContactSalesPlan(minPlan);
   return (
     <div className="flex flex-col items-center justify-center py-20 px-4 text-center animate-fade-in">
       <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-primary-50 text-primary-500">
@@ -38,10 +39,10 @@ export function UpgradeGate({ language, feature, minPlan }: UpgradeGateProps) {
           : `${feature} is available starting on the ${PLAN_LABEL[minPlan]} plan.`}
       </p>
       <p className="text-xs text-ink-400 max-w-sm mb-5">
-        {fr ? `À partir de $${price.monthly}/mois.` : `Starting at $${price.monthly}/mo.`}
+        {sales ? (fr ? 'Tarif fixé avec notre équipe commerciale.' : 'Priced with our sales team.') : (fr ? `À partir de $${price.monthly}/mois.` : `Starting at $${price.monthly}/mo.`)}
       </p>
-      <Link to="/app/billing" className="btn-primary btn-sm">
-        {fr ? 'Voir les plans' : 'View plans'} <ArrowRight size={14} />
+      <Link to={sales ? (fr ? '/contact-sales' : '/en/contact-sales') : '/app/billing'} className="btn-primary btn-sm">
+        {sales ? (fr ? 'Contacter les ventes' : 'Contact sales') : (fr ? 'Voir les plans' : 'View plans')} <ArrowRight size={14} />
       </Link>
     </div>
   );

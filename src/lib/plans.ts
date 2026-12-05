@@ -52,6 +52,7 @@ const UNLIMITED_FEATURES: PlanFeatures = {
   knowledgeBase: true,
   workflowAutomation: true,
   auditLog: true,
+  whiteLabel: true,
 };
 
 
@@ -89,6 +90,8 @@ export interface PlanFeatures {
   workflowAutomation: boolean;
   /** "Journal d'audit" / "Audit log" on the pricing matrix — gates AuditLogPage. */
   auditLog: boolean;
+  /** Own domain, e-mails from own domain, full branding (Enterprise). */
+  whiteLabel: boolean;
 }
 
 export const PLAN_FEATURES: Record<Plan, PlanFeatures> = {
@@ -117,6 +120,7 @@ export const PLAN_FEATURES: Record<Plan, PlanFeatures> = {
     knowledgeBase: false,
     workflowAutomation: false,
     auditLog: false,
+    whiteLabel: false,
   },
   growth: {
     maxContacts: 'unlimited',
@@ -149,6 +153,7 @@ export const PLAN_FEATURES: Record<Plan, PlanFeatures> = {
     knowledgeBase: false,
     workflowAutomation: true,
     auditLog: true,
+    whiteLabel: false,
   },
   pro: {
     maxContacts: 'unlimited',
@@ -175,6 +180,7 @@ export const PLAN_FEATURES: Record<Plan, PlanFeatures> = {
     knowledgeBase: true,
     workflowAutomation: true,
     auditLog: true,
+    whiteLabel: false,
   },
   enterprise: {
     maxContacts: 'unlimited',
@@ -201,6 +207,7 @@ export const PLAN_FEATURES: Record<Plan, PlanFeatures> = {
     knowledgeBase: true,
     workflowAutomation: true,
     auditLog: true,
+    whiteLabel: true,
   },
 };
 
@@ -208,8 +215,15 @@ export const PLAN_PRICES: Record<Plan, { monthly: number; annual: number; label:
   starter: { monthly: 19, annual: 190, label: 'Starter' },
   growth: { monthly: 49, annual: 490, label: 'Growth' },
   pro: { monthly: 119, annual: 1190, label: 'Pro' },
+  // Enterprise is sold through the sales team at a negotiated price (no
+  // public price, no self-serve checkout). These figures only exist so the
+  // payment functions can still settle a renewal for a legacy subscriber.
   enterprise: { monthly: 219, annual: 2190, label: 'Enterprise' },
 };
+
+/** Plans sold through "Contact sales" instead of a public price. */
+export const CONTACT_SALES_PLANS: Plan[] = ['enterprise'];
+export const isContactSalesPlan = (plan: Plan) => CONTACT_SALES_PLANS.includes(plan);
 
 export function getPlanFeatures(plan: Plan): PlanFeatures {
   return PLAN_FEATURES[plan] || PLAN_FEATURES.starter;

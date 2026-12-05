@@ -8,19 +8,28 @@
  * Writes persist in sessionStorage for the tab's lifetime.
  */
 import { buildSeed, DEMO_ORG_ID, DEMO_USER_ID, DEMO_EMAIL } from './seed';
+import { translateSeed } from './seedEn';
 import { DEMO_DB_KEY, exitDemo } from './mode';
 
 type Row = Record<string, unknown>;
 type DB = Record<string, Row[]>;
 type Result = { data: unknown; error: { message: string; code?: string } | null; count: number | null; status: number };
 
+// The demo's sample texts follow the interface language (French seed,
+// English from seedEn.ts); cached data is rebuilt when the language changes.
+const demoLang = (() => { try { return localStorage.getItem('atlas-lang') === 'en' ? 'en' : 'fr'; } catch { return 'fr'; } })();
 const db: DB = load();
 function load(): DB {
   try {
     const raw = sessionStorage.getItem(DEMO_DB_KEY);
-    if (raw) return JSON.parse(raw) as DB;
+    if (raw && sessionStorage.getItem(`${DEMO_DB_KEY}:lang`) === demoLang) return JSON.parse(raw) as DB;
   } catch { /* ignore */ }
   const fresh = buildSeed();
+  try { sessionStorage.setItem(`${DEMO_DB_KEY}:lang`, demoLang); } catch { /* ignore */ }
+  if (demoLang === 'en') {
+    for (const t of Object.keys(fresh)) fresh[t] = translateSeed(fresh[t]);
+    for (const p of fresh.profiles || []) p.language = 'en';
+  }
   return fresh;
 }
 let saveTimer: ReturnType<typeof setTimeout> | null = null;

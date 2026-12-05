@@ -53,7 +53,7 @@ export function QuickEmailButton({ to, name, subject = '', message = '', target,
       ...(record ? { _record: record } : {}),
     });
     if (res.ok && target) {
-      await logActivity(target, 'email', form.subject.trim(), `${fr ? 'Envoyé à' : 'Sent to'} ${form.to.trim()} (Resend)\n\n${form.message}`);
+      await logActivity(target, 'email', form.subject.trim(), `${fr ? 'Envoyé à' : 'Sent to'} ${form.to.trim()}\n\n${form.message}`);
     }
     setResult(res.ok ? { ok: true, msg: fr ? 'Email envoyé.' : 'Email sent.' } : res);
     setSending(false);

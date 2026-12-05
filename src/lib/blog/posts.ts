@@ -445,7 +445,7 @@ export const POSTS: Post[] = [
         { t: 'p', text: 'À l’inscription, vous choisissez votre pays parmi 195, votre devise parmi plus de 50 et votre fuseau horaire. Chaque affaire, chaque facture et chaque produit peut ensuite avoir sa propre devise : une facture en XAF pour Yaoundé, une autre en XOF pour Abidjan, une troisième en AED pour un partenaire à Dubaï.' },
         { t: 'p', text: 'L’interface existe en français, anglais, espagnol, portugais et arabe, avec une mise en page de droite à gauche pour l’arabe. Chaque utilisateur choisit sa langue sans changer celle de ses collègues.' },
         { t: 'h2', text: 'Un prix par entreprise, pas par siège' },
-        { t: 'p', text: 'Facturer chaque utilisateur pousse les entreprises à partager un seul compte entre cinq commerciaux. Atlas fait l’inverse : un tarif mensuel fixe par organisation, en dollars, de 19 $ à 219 $ selon le plan. L’abonnement annuel coûte dix mois au lieu de douze.' },
+        { t: 'p', text: 'Facturer chaque utilisateur pousse les entreprises à partager un seul compte entre cinq commerciaux. Atlas fait l’inverse : un tarif mensuel fixe par organisation, en dollars, de 19 $ à 119 $ selon le plan, et un plan Enterprise sur devis. L’abonnement annuel coûte dix mois au lieu de douze.' },
         { t: 'callout', title: 'Essayer sans risque', text: '14 jours gratuits, sans carte bancaire. Et si vous voulez juste voir l’outil, la démo en ligne s’ouvre sans aucun compte.' },
         { t: 'h2', text: 'Ce qu’on trouve dedans' },
         { t: 'ul', items: [
@@ -470,7 +470,7 @@ export const POSTS: Post[] = [
         { t: 'p', text: 'When you sign up you pick your country from 195, your currency from more than 50 and your time zone. Every deal, invoice and product can then carry its own currency: an invoice in XAF for Yaoundé, another in XOF for Abidjan, a third in AED for a partner in Dubai.' },
         { t: 'p', text: 'The interface comes in French, English, Spanish, Portuguese and Arabic, with a right-to-left layout for Arabic. Each user picks their own language without changing anyone else’s.' },
         { t: 'h2', text: 'One price per company, not per seat' },
-        { t: 'p', text: 'Charging per user pushes companies to share one login between five sales reps. Atlas does the opposite: a flat monthly price per organisation, in dollars, from $19 to $219 depending on the plan. Paying yearly costs ten months instead of twelve.' },
+        { t: 'p', text: 'Charging per user pushes companies to share one login between five sales reps. Atlas does the opposite: a flat monthly price per organisation, in dollars, from $19 to $119 depending on the plan, plus a custom-priced Enterprise plan. Paying yearly costs ten months instead of twelve.' },
         { t: 'callout', title: 'Try it with zero risk', text: '14 days free, no credit card. If you just want to look around, the live demo opens without any account.' },
         { t: 'h2', text: 'What’s inside' },
         { t: 'ul', items: [

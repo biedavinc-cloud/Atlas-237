@@ -74,7 +74,9 @@ const plans = [
   { name: 'Starter', monthly: 19, annual: 190, tagline: { fr: 'Pour démarrer', en: 'To get started' }, desc: { fr: 'Ventes, service et marketing avec des agents pré-construits.', en: 'Sales, service and marketing with pre-built agents.' }, cta: { fr: 'Commencer', en: 'Get started' }, popular: false },
   { name: 'Growth', monthly: 49, annual: 490, tagline: { fr: 'Le plus populaire', en: 'Most popular' }, desc: { fr: 'Automatisation, campagnes et croissance commerciale.', en: 'Automation, campaigns and business growth.' }, cta: { fr: 'Choisir Growth', en: 'Choose Growth' }, popular: true },
   { name: 'Pro', monthly: 119, annual: 1190, tagline: { fr: 'Haute performance', en: 'High performance' }, desc: { fr: 'Analyses IA, support prioritaire et workflows avancés.', en: 'AI analytics, priority support and advanced workflows.' }, cta: { fr: 'Choisir Pro', en: 'Choose Pro' }, popular: false },
-  { name: 'Enterprise', monthly: 219, annual: 2190, tagline: { fr: 'Le plus complet', en: 'Most complete' }, desc: { fr: 'Utilisateurs illimités, API, webhooks et accompagnement dédié.', en: 'Unlimited users, API, webhooks and dedicated support.' }, cta: { fr: 'Choisir Enterprise', en: 'Choose Enterprise' }, popular: false },
+  // No public price: the sales team sets it with the customer (full access,
+  // white label included). The card leads to the "Contact sales" form.
+  { name: 'Enterprise', monthly: 0, annual: 0, contactSales: true, tagline: { fr: 'Le plus complet', en: 'Most complete' }, desc: { fr: 'Accès complet, marque blanche (votre domaine, vos e-mails), utilisateurs illimités et accompagnement dédié.', en: 'Full access, white label (your domain, your e-mails), unlimited users and dedicated support.' }, cta: { fr: 'Contacter les ventes', en: 'Contact sales' }, popular: false },
 ];
 
 type Row = { label: { fr: string; en: string }; values: (boolean | string)[] };
@@ -164,6 +166,9 @@ export function LandingPage() {
         { label: { fr: 'Rôles & permissions personnalisés', en: 'Custom roles & permissions' }, values: [false, true, true, true] },
         { label: { fr: 'SSO / SAML', en: 'SSO / SAML' }, values: [false, false, true, true] },
         { label: { fr: 'Journal d\'audit', en: 'Audit log' }, values: [false, true, true, true] },
+        { label: { fr: 'Marque blanche : votre propre domaine', en: 'White label: your own domain' }, values: [false, false, false, true] },
+        { label: { fr: 'E-mails envoyés depuis votre domaine', en: 'E-mails sent from your own domain' }, values: [false, false, false, true] },
+        { label: { fr: 'Aucune mention de la plateforme', en: 'No platform mention' }, values: [false, false, false, true] },
         { label: { fr: 'Support dédié', en: 'Dedicated support' }, values: ['Email', lang === 'fr' ? 'Prioritaire' : 'Priority', '24/7', lang === 'fr' ? 'Délégué' : 'Dedicated'] },
       ],
     },
@@ -493,6 +498,12 @@ export function LandingPage() {
                   <h3 className="text-lg font-bold text-ink-900">{plan.name}</h3>
                   {!plan.popular && <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-primary-600">{plan.tagline[contentLang]}</p>}
                   <p className="mt-3 min-h-[2.5rem] text-sm leading-6 text-ink-600">{plan.desc[contentLang]}</p>
+                  {'contactSales' in plan && plan.contactSales ? (
+                  <div className="mt-5">
+                    <p className="text-3xl font-bold text-ink-950">{lang === 'fr' ? 'Sur devis' : 'Custom pricing'}</p>
+                    <p className="mt-1 text-xs text-ink-400">{lang === 'fr' ? 'tarif fixé avec vous selon votre organisation' : 'priced with you for your organization'}</p>
+                  </div>
+                  ) : (
                   <div className="mt-5">
                     <p className="text-3xl font-bold text-ink-950">{price(billingCycle === 'annual' ? plan.annual : plan.monthly)}</p>
                     <p className="mt-1 text-xs text-ink-400">
@@ -501,7 +512,8 @@ export function LandingPage() {
                         : (lang === 'fr' ? 'par organisation, facturation mensuelle' : 'per organization, billed monthly')}
                     </p>
                   </div>
-                  <Link to="/auth" className={`mt-7 inline-flex w-full items-center justify-center gap-2 rounded-lg px-5 py-3 text-sm font-semibold transition ${plan.popular ? 'bg-primary-600 text-white hover:bg-primary-700' : 'bg-ink-950 text-white hover:bg-ink-800'}`}>{plan.cta[contentLang]} <ArrowRight size={14} /></Link>
+                  )}
+                  <Link to={'contactSales' in plan && plan.contactSales ? (lang === 'fr' ? '/contact-sales' : '/en/contact-sales') : '/auth'} className={`mt-7 inline-flex w-full items-center justify-center gap-2 rounded-lg px-5 py-3 text-sm font-semibold transition ${plan.popular ? 'bg-primary-600 text-white hover:bg-primary-700' : 'bg-ink-950 text-white hover:bg-ink-800'}`}>{plan.cta[contentLang]} <ArrowRight size={14} /></Link>
                 </div>
               ))}
             </div>

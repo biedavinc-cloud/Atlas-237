@@ -12,6 +12,7 @@ import { CommandPalette } from '@/components/CommandPalette';
 import { InstallAppButton } from '@/components/PwaPrompts';
 import { DemoBanner } from '@/components/DemoBanner';
 import { IS_DEMO } from '@/lib/demo/mode';
+import { useWorkspaceBrand } from '@/lib/tenantHost';
 
 const LANGUAGES: { code: Language; label: string }[] = [
   { code: 'fr', label: 'Français' },
@@ -37,6 +38,7 @@ const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigat
 
 export function AppLayout({ children }: { children: React.ReactNode }) {
   const { profile, organization, language, setLanguage, signOut, isSuperAdmin, brandingLogoUrl } = useAuth();
+  useWorkspaceBrand(organization?.id, organization?.plan);
   const navigate = useNavigate();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState<boolean>(() => readPref('atlas-sidebar-collapsed', false));

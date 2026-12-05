@@ -1,3 +1,4 @@
+import { IS_DEMO } from '@/lib/demo/mode';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
 import { supabase } from '@/lib/supabase';
@@ -117,7 +118,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     setProfile(prof as Profile);
-    if (prof.language) setLanguageState(prof.language as Language);
+    // The language last chosen on this device (header switch, /en pages,
+    // /en/demo) wins and is saved to the profile; otherwise the profile's.
+    const chosen = localStorage.getItem('atlas-lang') as Language | null;
+    if (chosen && chosen !== prof.language) {
+      setLanguageState(chosen);
+      if (!IS_DEMO) supabase.from('profiles').update({ language: chosen }).eq('id', userId).then(() => {});
+    } else if (prof.language) setLanguageState(prof.language as Language);
 
     const { data: org } = await supabase
       .from('organizations')
@@ -142,6 +149,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   function setLanguage(lang: Language) {
     setLanguageState(lang);
     localStorage.setItem('atlas-lang', lang);
+    // Keep the profile in step so the choice follows the user to other devices.
+    if (profile && profile.language !== lang && !IS_DEMO) {
+      setProfile({ ...profile, language: lang });
+      supabase.from('profiles').update({ language: lang }).eq('id', profile.id).then(() => {});
+    }
   }
 
   async function signOut() {

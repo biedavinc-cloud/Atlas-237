@@ -37,7 +37,7 @@ export const SEO_PAGES: SeoPage[] = [
         'Tickets support, tâches, workflows automatiques, tableaux de bord',
       ] },
       { h2: 'Vos données restent les vôtres', p: 'Chaque entreprise travaille dans son propre espace, cloisonné par la base de données elle-même. Les managers peuvent masquer les e-mails et téléphones des clients aux agents, qui continuent pourtant à les appeler et leur écrire depuis Atlas.' },
-      { h2: 'Un prix fixe par entreprise', p: 'Starter 19 $, Growth 49 $, Pro 119 $, Enterprise 219 $ par mois et par entreprise, pas par utilisateur. 14 jours d’essai gratuit sans carte bancaire, puis paiement par carte ou Mobile Money.' },
+      { h2: 'Un prix fixe par entreprise', p: 'Starter 19 $, Growth 49 $, Pro 119 $ par mois et par entreprise, pas par utilisateur ; Enterprise (accès complet, marque blanche) sur devis. 14 jours d’essai gratuit sans carte bancaire, puis paiement par carte ou Mobile Money.' },
     ],
     faq: [
       { q: 'Faut-il installer quelque chose ?', a: 'Non. Atlas s’utilise dans le navigateur. Sur Chrome, Edge ou Android, vous pouvez aussi l’installer comme une application (PWA).' },
@@ -61,7 +61,7 @@ export const SEO_PAGES: SeoPage[] = [
         'Support tickets, tasks, automated workflows, dashboards',
       ] },
       { h2: 'Your data stays yours', p: 'Each company works in its own workspace, isolated by the database itself. Managers can hide customer e-mails and phone numbers from agents, who can still call and message them from Atlas.' },
-      { h2: 'One flat price per company', p: 'Starter $19, Growth $49, Pro $119, Enterprise $219 a month per company, not per user. 14-day free trial with no card, then card or mobile money.' },
+      { h2: 'One flat price per company', p: 'Starter $19, Growth $49, Pro $119 a month per company, not per user; Enterprise (full access, white label) is priced with you. 14-day free trial with no card, then card or mobile money.' },
     ],
     faq: [
       { q: 'Do I need to install anything?', a: 'No. Atlas runs in the browser. In Chrome, Edge or on Android you can also install it as an app (PWA).' },

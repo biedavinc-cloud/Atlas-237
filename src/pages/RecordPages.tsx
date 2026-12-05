@@ -79,6 +79,24 @@ function CustomFieldsCard({ fields, values }: { fields: { key: string; label: st
     items={fields.map(f => ({ label: f.label, value: values?.[f.key.slice(3)] != null && values?.[f.key.slice(3)] !== '' ? String(values?.[f.key.slice(3)]) : '—' }))} />;
 }
 
+/** Trading account summary kept up to date by the trading feed (events-ingest). */
+function TradingCard({ values }: { values: Record<string, unknown> | null }) {
+  const { language } = useAuth();
+  const fr = language === 'fr';
+  if (!values?.trading_login) return null;
+  const cur = String(values.trading_currency || '');
+  const date = (v: unknown) => (v ? new Date(String(v)).toLocaleString(fr ? 'fr-FR' : 'en-GB') : '—');
+  const amount = (v: unknown) => (v == null || v === '' ? '—' : `${Number(v).toLocaleString(fr ? 'fr-FR' : 'en-GB', { maximumFractionDigits: 2 })}${cur ? ` ${cur}` : ''}`);
+  return <FieldsCard title={fr ? 'Compte de trading' : 'Trading account'} items={[
+    { label: fr ? 'Compte' : 'Account', value: String(values.trading_login) },
+    { label: fr ? 'Premier dépôt (FTD)' : 'First deposit (FTD)', value: values.first_deposit_at ? `${amount(values.first_deposit_amount)} · ${date(values.first_deposit_at)}` : '—' },
+    { label: fr ? 'Dépôts nets' : 'Net deposits', value: amount(values.net_deposits) },
+    { label: fr ? 'Dernier dépôt' : 'Last deposit', value: date(values.last_deposit_at) },
+    { label: fr ? 'Dernier ordre' : 'Last trade', value: date(values.last_trade_at) },
+    { label: fr ? 'Ordres clôturés' : 'Closed trades', value: values.closed_trades != null ? String(values.closed_trades) : '—' },
+  ]} />;
+}
+
 function FieldsCard({ title, items }: { title: string; items: { label: string; value: ReactNode }[] }) {
   return (
     <section className="card">
@@ -372,6 +390,7 @@ export function ContactDetailPage() {
         ]} />
         {row.notes ? <section className="card p-5"><h2 className="card-title mb-2">{t('list.notes', language)}</h2><p className="whitespace-pre-wrap text-sm text-ink-700">{String(row.notes)}</p></section> : null}
         <CustomFieldsCard fields={customFields} values={row.custom_fields as Record<string, unknown> | null} />
+        <TradingCard values={row.custom_fields as Record<string, unknown> | null} />
         <RecordAppActions person={row as { email?: string; first_name?: string; last_name?: string }} target={{ fk: 'contact_id', id: row.id }} />
         <CustomerLiveCard contactId={row.id} />
         <TasksCard relatedType="contact" id={row.id} />

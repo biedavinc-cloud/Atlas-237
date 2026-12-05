@@ -38,13 +38,25 @@ async function* sseData(res: Response): AsyncGenerator<string, void, unknown> {
   if (buf.startsWith("data:")) yield buf.slice(5).trim();
 }
 
+// Newest model first; an older one is only tried if the account can't use
+// the newer ID (404 / not_found), any other error surfaces at once.
+const ANTHROPIC_MODELS = ["claude-sonnet-5-5", "claude-sonnet-4-6"];
+const OPENAI_MODELS = ["gpt-5.4-mini", "gpt-5-mini", "gpt-4o-mini"];
+const isModelMissing = (status: number, text: string) => status === 404 || /model_not_found|not_found_error|does not exist|unknown model/i.test(text);
+
 async function anthropicStream(apiKey: string, system: string, question: string): Promise<TextStream> {
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
-    body: JSON.stringify({ model: "claude-sonnet-4-6", max_tokens: 400, stream: true, system, messages: [{ role: "user", content: question }] }),
-  });
-  if (!res.ok) throw new ProviderError(`Anthropic error: ${(await res.text()).slice(0, 200)}`);
+  let res: Response | null = null;
+  for (const model of ANTHROPIC_MODELS) {
+    res = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({ model, max_tokens: 400, stream: true, system, messages: [{ role: "user", content: question }] }),
+    });
+    if (res.ok) break;
+    const text = await res.text();
+    if (!isModelMissing(res.status, text)) throw new ProviderError(`Anthropic error: ${text.slice(0, 200)}`);
+  }
+  if (!res || !res.ok) throw new ProviderError("Anthropic error: no available Claude model for this key.");
   return (async function* () {
     for await (const d of sseData(res)) {
       try { const e = JSON.parse(d); if (e.type === "content_block_delta" && e.delta?.text) yield e.delta.text; } catch { /* keep-alive */ }
@@ -53,12 +65,20 @@ async function anthropicStream(apiKey: string, system: string, question: string)
 }
 
 async function openaiStream(apiKey: string, system: string, question: string): Promise<TextStream> {
-  const res = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "Authorization": `Bearer ${apiKey}` },
-    body: JSON.stringify({ model: "gpt-4o-mini", max_tokens: 400, stream: true, messages: [{ role: "system", content: system }, { role: "user", content: question }] }),
-  });
-  if (!res.ok) throw new ProviderError(`OpenAI error: ${(await res.text()).slice(0, 200)}`);
+  let res: Response | null = null;
+  for (const model of OPENAI_MODELS) {
+    // GPT-5 family: max_completion_tokens (max_tokens is rejected) and room for reasoning tokens.
+    const limits = model.startsWith("gpt-5") ? { max_completion_tokens: 1500 } : { max_tokens: 400 };
+    res = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": `Bearer ${apiKey}` },
+      body: JSON.stringify({ model, ...limits, stream: true, messages: [{ role: "system", content: system }, { role: "user", content: question }] }),
+    });
+    if (res.ok) break;
+    const text = await res.text();
+    if (!isModelMissing(res.status, text)) throw new ProviderError(`OpenAI error: ${text.slice(0, 200)}`);
+  }
+  if (!res || !res.ok) throw new ProviderError("OpenAI error: no available model for this key.");
   return (async function* () {
     for await (const d of sseData(res)) {
       if (d === "[DONE]") return;

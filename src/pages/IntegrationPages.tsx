@@ -8,6 +8,7 @@ import { PageHeader, Badge } from '@/components/ui';
 import { EmptyState } from '@/components/EmptyState';
 import { Loading } from '@/components/Loading';
 import { Modal } from '@/components/Modal';
+import { ShopifyModal } from '@/components/ShopifyConnection';
 import { BrandLogo } from '@/components/BrandLogos';
 import { UpgradeGate } from '@/components/UpgradeGate';
 import { usePlanAccess } from '@/lib/plans';
@@ -191,6 +192,7 @@ export function MarketplacePage() {
   const [connected, setConnected] = useState<string[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [configApp, setConfigApp] = useState<AppDef | null>(null);
+  const [shopifyOpen, setShopifyOpen] = useState(false);
   const [configData, setConfigData] = useState<Record<string, string>>({});
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState('');
@@ -250,6 +252,8 @@ export function MarketplacePage() {
   }, []);
 
   async function toggleConnect(app: AppDef) {
+    // Shopify: dedicated server-side flow (client credentials, token renewal, sync).
+    if (app.provider === 'shopify') { setShopifyOpen(true); return; }
     if (connected.includes(app.provider)) {
       setBusy(app.provider);
       const { error } = await supabase.from('integrations').delete().eq('provider', app.provider);
@@ -399,9 +403,9 @@ export function MarketplacePage() {
       revolut_business: `https://business.revolut.com/app-confirm?client_id=${clientId}&redirect_uri=${redirectUri}&response_type=code&state=${state}`,
       xero: `https://login.xero.com/identity/connect/authorize?response_type=code&client_id=${clientId}&redirect_uri=${redirectUri}&scope=openid profile email accounting.transactions offline_access&state=${state}`,
       intercom: `https://app.intercom.com/oauth?client_id=${clientId}&redirect_uri=${redirectUri}&state=${state}`,
-      facebook_messenger: `https://www.facebook.com/v19.0/dialog/oauth?client_id=${clientId}&redirect_uri=${redirectUri}&scope=pages_messaging&state=${state}`,
-      instagram_dm: `https://www.facebook.com/v19.0/dialog/oauth?client_id=${clientId}&redirect_uri=${redirectUri}&scope=instagram_basic,instagram_manage_messages&state=${state}`,
-      meta_ads: `https://www.facebook.com/v19.0/dialog/oauth?client_id=${clientId}&redirect_uri=${redirectUri}&scope=ads_management,ads_read&state=${state}`,
+      facebook_messenger: `https://www.facebook.com/v26.0/dialog/oauth?client_id=${clientId}&redirect_uri=${redirectUri}&scope=pages_messaging&state=${state}`,
+      instagram_dm: `https://www.facebook.com/v26.0/dialog/oauth?client_id=${clientId}&redirect_uri=${redirectUri}&scope=instagram_basic,instagram_manage_messages&state=${state}`,
+      meta_ads: `https://www.facebook.com/v26.0/dialog/oauth?client_id=${clientId}&redirect_uri=${redirectUri}&scope=ads_management,ads_read&state=${state}`,
       microsoft_teams: `https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=${clientId}&scope=https://graph.microsoft.com/.default offline_access&response_type=code&redirect_uri=${redirectUri}&state=${state}`,
       google_calendar: `https://accounts.google.com/o/oauth2/v2/auth?client_id=${clientId}&scope=https://www.googleapis.com/auth/calendar&response_type=code&access_type=offline&prompt=consent&redirect_uri=${redirectUri}&state=${state}`,
       google_ads: `https://accounts.google.com/o/oauth2/v2/auth?client_id=${clientId}&scope=https://www.googleapis.com/auth/adwords&response_type=code&access_type=offline&prompt=consent&redirect_uri=${redirectUri}&state=${state}`,
@@ -548,6 +552,9 @@ export function MarketplacePage() {
         })}
       </div>
 
+      <ShopifyModal open={shopifyOpen} onClose={() => setShopifyOpen(false)} lang={lang} onChanged={() => {
+        supabase.from('integrations').select('provider, status').then(({ data }) => setConnected(((data || []) as { provider: string; status: string }[]).filter((i) => i.status === 'connected').map((i) => i.provider)));
+      }} />
       <Modal open={!!configApp} onClose={() => setConfigApp(null)} title={lang === 'fr' ? `Connecter ${configApp?.name}` : `Connect ${configApp?.name}`} size="md">
         <div className="space-y-4">
           {configApp?.authType === 'oauth' ? (
@@ -678,6 +685,7 @@ export function ConnectedAppsPage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [editApp, setEditApp] = useState<Integration | null>(null);
+  const [shopifyOpen, setShopifyOpen] = useState(false);
 
   useEffect(() => { load(); }, []);
 
@@ -766,12 +774,14 @@ export function ConnectedAppsPage() {
                   <p className="text-xs text-ink-400 mb-3">{lang === 'fr' ? 'Dernier test : ' : 'Last checked: '}{new Date(intg.last_sync_at).toLocaleString(lang)}</p>
                 )}
                 <div className="flex items-center gap-2">
-                  {(appDef?.authType === 'api_key' || isCustom) && (
+                  {intg.provider === 'shopify' ? (
+                    <button onClick={() => setShopifyOpen(true)} className="btn-primary btn-sm flex-1"><SettingsIcon size={14} /> {lang === 'fr' ? 'Gérer & synchroniser' : 'Manage & sync'}</button>
+                  ) : (appDef?.authType === 'api_key' || isCustom) && (
                     <button onClick={() => setEditApp(intg)} className="btn-ghost btn-sm flex-1" title={lang === 'fr' ? 'Configurer' : 'Configure'}>
                       <SettingsIcon size={14} /> {lang === 'fr' ? 'Config' : 'Config'}
                     </button>
                   )}
-                  {LIVE_VERIFIABLE_PROVIDERS.has(intg.provider) && (
+                  {LIVE_VERIFIABLE_PROVIDERS.has(intg.provider) && intg.provider !== 'shopify' && (
                     <button onClick={() => syncApp(intg)} disabled={busy === intg.id} className="btn-ghost btn-sm flex-1" title={lang === 'fr' ? 'Retester la connexion en direct' : 'Re-test the live connection'}>
                       {busy === intg.id ? <Loader2 size={14} className="animate-spin" /> : <Plug size={14} />} {lang === 'fr' ? 'Tester' : 'Test'}
                     </button>
@@ -786,6 +796,7 @@ export function ConnectedAppsPage() {
         </div>
       )}
 
+      <ShopifyModal open={shopifyOpen} onClose={() => setShopifyOpen(false)} lang={lang} onChanged={() => load()} />
       <Modal open={!!editApp} onClose={() => setEditApp(null)} title={lang === 'fr' ? 'Configuration' : 'Configuration'} size="md">
         {editApp && (
           <div className="space-y-3">

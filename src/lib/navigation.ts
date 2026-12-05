@@ -129,6 +129,7 @@ export const SUPER_ADMIN_ITEMS: NavItem[] = [
   { to: '/super-admin/subscriptions', labelKey: 'superAdmin.subscriptions', icon: CreditCard },
   { to: '/super-admin/analytics', labelKey: 'superAdmin.analytics', icon: BarChart3 },
   { to: '/super-admin/employees', labelKey: 'superAdmin.employeeKpis', icon: UserCog },
+  { to: '/super-admin/sales', labelKey: 'superAdmin.salesInquiries', icon: Handshake, keywords: 'enterprise devis contact ventes sales demande' },
   { to: '/super-admin/sales-codes', labelKey: 'superAdmin.salesCodes', icon: Receipt },
   { to: '/super-admin/permissions', labelKey: 'superAdmin.permissions', icon: ShieldCheck },
   { to: '/super-admin/audit', labelKey: 'superAdmin.auditLog', icon: ScrollText },

@@ -684,4 +684,22 @@
     <changefreq>monthly</changefreq>
     <priority>0.9</priority>
   </url>
+  <url>
+    <loc>https://atlas.liafrik.com/contact-sales</loc>
+    <xhtml:link rel="alternate" hreflang="fr" href="https://atlas.liafrik.com/contact-sales" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://atlas.liafrik.com/en/contact-sales" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://atlas.liafrik.com/contact-sales" />
+    <lastmod>2026-12-05</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://atlas.liafrik.com/en/contact-sales</loc>
+    <xhtml:link rel="alternate" hreflang="fr" href="https://atlas.liafrik.com/contact-sales" />
+    <xhtml:link rel="alternate" hreflang="en" href="https://atlas.liafrik.com/en/contact-sales" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://atlas.liafrik.com/contact-sales" />
+    <lastmod>2026-12-05</lastmod>
+    <changefreq>monthly</changefreq>
+    <priority>0.7</priority>
+  </url>
 </urlset>

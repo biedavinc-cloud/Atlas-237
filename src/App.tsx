@@ -1,4 +1,4 @@
-import { tenantSlugFromHost } from '@/lib/tenantHost';
+import { isTenantHost } from '@/lib/tenantHost';
 import { PwaUpdateToast } from '@/components/PwaPrompts';
 import { BrowserRouter, Routes, Route, Navigate, useParams } from 'react-router-dom';
 import { lazy, Suspense, useEffect } from 'react';
@@ -15,6 +15,8 @@ import { Loading } from '@/components/Loading';
 import type { Language } from '@/lib/i18n';
 
 // Lazy-load protected pages for faster initial load (smaller main bundle)
+const ContactSalesPage = lazy(() => import('@/pages/ContactSalesPage').then(m => ({ default: m.ContactSalesPage })));
+const SalesInquiriesPage = lazy(() => import('@/pages/SalesInquiriesPage').then(m => ({ default: m.SalesInquiriesPage })));
 const PlatformKeysPage = lazy(() => import('@/pages/PlatformKeysPage').then(m => ({ default: m.PlatformKeysPage })));
 const DashboardPage = lazy(() => import('@/pages/DashboardPage').then(m => ({ default: m.DashboardPage })));
 const AskAtlasPage = lazy(() => import('@/pages/SystemPages').then(m => ({ default: m.AskAtlasPage })));
@@ -156,17 +158,23 @@ function ProtectedRoutes() {
 
 function LandingRoutes({ lang }: { lang?: Language }) {
   const { session, loading, language, setLanguage } = useAuth();
-  useEffect(() => { if (lang && lang !== language) setLanguage(lang); }, [lang, language, setLanguage]);
+  // Public URLs carry their language: "/…" is French, "/en/…" English.
+  // A signed-in user is sent to the app in their own language instead.
+  const want: Language = lang || 'fr';
+  useEffect(() => { if (!loading && !session && want !== language) setLanguage(want); }, [want, language, setLanguage, loading, session]);
   if (loading) return <Loading fullPage />;
   if (session) return <Navigate to="/app" replace />;
   // A company's own address (societe.liafrik.com) goes straight to its sign-in.
-  if (tenantSlugFromHost()) return <Navigate to="/auth" replace />;
+  if (isTenantHost()) return <Navigate to="/auth" replace />;
   return <LandingPage />;
 }
 
 function AuthRoutes({ lang }: { lang?: Language }) {
   const { session, loading, language, setLanguage } = useAuth();
-  useEffect(() => { if (lang && lang !== language) setLanguage(lang); }, [lang, language, setLanguage]);
+  // Public URLs carry their language: "/…" is French, "/en/…" English.
+  // A signed-in user is sent to the app in their own language instead.
+  const want: Language = lang || 'fr';
+  useEffect(() => { if (!loading && !session && want !== language) setLanguage(want); }, [want, language, setLanguage, loading, session]);
   if (loading) return <Loading fullPage />;
   if (session) return <Navigate to="/app" replace />;
   return <AuthPage />;
@@ -197,6 +205,7 @@ export default function App() {
             <Route path="staff" element={<Suspense fallback={<PageFallback />}><SuperAdminStaffPage /></Suspense>} />
             <Route path="accounting" element={<Suspense fallback={<PageFallback />}><SuperAdminAccountingPage /></Suspense>} />
             <Route path="keys" element={<Suspense fallback={<PageFallback />}><PlatformKeysPage /></Suspense>} />
+            <Route path="sales" element={<Suspense fallback={<PageFallback />}><SalesInquiriesPage /></Suspense>} />
           </Route>
           <Route path="/crm-en-ligne" element={<Suspense fallback={<Loading fullPage />}><SeoLandingPage /></Suspense>} />
           <Route path="/crm-afrique" element={<Suspense fallback={<Loading fullPage />}><SeoLandingPage /></Suspense>} />
@@ -211,6 +220,8 @@ export default function App() {
           <Route path="/blog/:slug" element={<Suspense fallback={<Loading fullPage />}><BlogArticlePage /></Suspense>} />
           <Route path="/en/blog" element={<Suspense fallback={<Loading fullPage />}><BlogIndexPage lang="en" /></Suspense>} />
           <Route path="/en/blog/:slug" element={<Suspense fallback={<Loading fullPage />}><BlogArticlePage lang="en" /></Suspense>} />
+          <Route path="/contact-sales" element={<Suspense fallback={<Loading fullPage />}><ContactSalesPage /></Suspense>} />
+          <Route path="/en/contact-sales" element={<Suspense fallback={<Loading fullPage />}><ContactSalesPage lang="en" /></Suspense>} />
           <Route path="/legal/:page" element={<LegalRoute />} />
           <Route path="/en/legal/:page" element={<LegalRoute lang="en" />} />
           <Route path="*" element={<Navigate to="/" replace />} />
@@ -224,8 +235,9 @@ const LEGAL_PAGES = ['privacy','terms','cookies','about','security','contact','c
 
 function LegalRoute({ lang }: { lang?: Language }) {
   const { page } = useParams();
-  const { language, setLanguage } = useAuth();
-  useEffect(() => { if (lang && lang !== language) setLanguage(lang); }, [lang, language, setLanguage]);
+  const { language, setLanguage, session, loading } = useAuth();
+  const want: Language = lang || 'fr';
+  useEffect(() => { if (!loading && !session && want !== language) setLanguage(want); }, [want, language, setLanguage, loading, session]);
   if (page === 'blog') return <Navigate to={lang === 'en' ? '/en/blog' : '/blog'} replace />;
   if (!page || !LEGAL_PAGES.includes(page)) return <Navigate to="/" replace />;
   return <LegalPage page={page as LegalPageKey} />;

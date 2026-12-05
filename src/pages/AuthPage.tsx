@@ -25,6 +25,13 @@ function GoogleIcon({ size = 18 }: { size?: number }) {
 
 export function AuthPage() {
   const tenant = useTenantHost();
+  // White label (Enterprise custom domain): the customer's brand only.
+  const wl = tenant.whiteLabel;
+  const brandName = tenant.profile?.name || 'Atlas CRM';
+  const Mark = ({ size }: { size: number }) => tenant.profile?.logo_url
+    ? <img src={tenant.profile.logo_url} alt="" className="w-auto rounded bg-white p-1" style={{ height: size }} />
+    : wl ? <span className="flex items-center justify-center rounded-lg bg-white/20 font-bold text-white" style={{ height: size, width: size }}>{brandName.charAt(0).toUpperCase()}</span>
+      : <Logo size={size} />;
   useHreflangLinks('/auth');
   // ?mode=signup (e.g. from the demo's "Create my account") opens sign-up directly.
   const [mode, setMode] = useState<'login' | 'signup' | 'forgot' | 'reset'>(() => {
@@ -204,17 +211,17 @@ export function AuthPage() {
 
           <div className="relative">
             <Link to="/" className="flex items-center gap-2.5">
-              {tenant.profile?.logo_url ? <img src={tenant.profile.logo_url} alt="" className="h-10 w-auto rounded bg-white p-1" /> : <Logo size={40} />}
-              <span className="text-xl font-bold tracking-tight">{tenant.profile?.name || 'Atlas CRM'}</span>
+              <Mark size={40} />
+              <span className="text-xl font-bold tracking-tight">{brandName}</span>
             </Link>
           </div>
 
           <div className="relative">
             <h2 className="max-w-md text-3xl font-bold leading-tight tracking-tight xl:text-4xl">
-              {t('auth.brandTagline', lang)}
+              {wl ? (lang === 'fr' ? `Bienvenue sur l’espace ${brandName}` : `Welcome to the ${brandName} workspace`) : t('auth.brandTagline', lang)}
             </h2>
             <p className="mt-5 max-w-md text-base leading-7 text-primary-100">
-              {t('auth.brandSub', lang)}
+              {wl ? (lang === 'fr' ? 'Ventes, service client et automatisations, au même endroit.' : 'Sales, customer service and automations, in one place.') : t('auth.brandSub', lang)}
             </p>
             <ul className="mt-9 space-y-4">
               {highlights.map((h) => (
@@ -262,7 +269,7 @@ export function AuthPage() {
           </div>
 
           <div className="relative flex items-center gap-3">
-            <p className="text-xs text-primary-100">{t('auth.socialProof', lang)}</p>
+            <p className="text-xs text-primary-100">{wl ? (tenant.profile?.support_email ? `${lang === 'fr' ? 'Assistance' : 'Support'} : ${tenant.profile.support_email}` : '') : t('auth.socialProof', lang)}</p>
           </div>
         </div>
 
@@ -272,8 +279,8 @@ export function AuthPage() {
           <div className="-mx-5 -mt-8 mb-8 bg-gradient-to-r from-primary-600 to-primary-700 px-5 py-6 sm:-mx-10 sm:px-10 lg:hidden">
             <div className="flex items-start justify-between gap-3">
               <Link to="/" className="flex items-center gap-2.5">
-                {tenant.profile?.logo_url ? <img src={tenant.profile.logo_url} alt="" className="h-9 w-auto rounded bg-white p-1" /> : <Logo size={36} />}
-                <span className="text-lg font-bold tracking-tight text-white">{tenant.profile?.name || 'Atlas CRM'}</span>
+                <Mark size={36} />
+                <span className="text-lg font-bold tracking-tight text-white">{brandName}</span>
               </Link>
               <div className="flex items-center gap-1.5 rounded-lg bg-white/10 px-2.5 py-1.5 text-sm text-white">
                 <Globe size={14} />
@@ -440,7 +447,7 @@ export function AuthPage() {
               )}
               <label className="block">
                 <span className="label">{t('auth.email', lang)}</span>
-                <input type="email" className="input" value={email} onChange={(e) => setEmail(e.target.value)} required placeholder="you@company.com" autoComplete="email" />
+                <input type="email" className="input" value={email} onChange={(e) => setEmail(e.target.value)} required placeholder={({ fr: 'vous@entreprise.com', es: 'tu@empresa.com', pt: 'voce@empresa.com' } as Record<string, string>)[lang] || 'you@company.com'} autoComplete="email" />
               </label>
               {mode !== 'forgot' && (
                 <label className="block">

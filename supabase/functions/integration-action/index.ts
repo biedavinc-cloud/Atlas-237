@@ -1,6 +1,8 @@
 import { hmacHex } from "../_shared/sign.ts";
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { createClient } from "jsr:@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
+import { shopifyGraphql, type ShopifyIntegration } from "../_shared/shopify.ts";
+import { getSecret } from "../_shared/secrets.ts";
 
 // Real calls to the org's own connected apps (messages, e-mail, payment
 // links, calls, CRM/shop sync). Uses the caller's JWT, so the integrations
@@ -93,7 +95,7 @@ async function sendWhatsapp(config: Record<string, string>, params: Record<strin
   const to = params.to;
   const message = params.message;
   if (!to || !message) return { ok: false, msg: "Missing to or message" };
-  const res = await fetch(`https://graph.facebook.com/v20.0/${config.phone_number_id}/messages`, {
+  const res = await fetch(`https://graph.facebook.com/v26.0/${config.phone_number_id}/messages`, {
     method: "POST",
     headers: { Authorization: `Bearer ${config.api_token}`, "Content-Type": "application/json" },
     body: JSON.stringify({ messaging_product: "whatsapp", to, type: "text", text: { body: String(message) } }),
@@ -112,6 +114,7 @@ async function sendEmail(config: Record<string, string>, params: Record<string, 
     headers: { Authorization: `Bearer ${config.api_key}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       from: config.from_email,
+      ...(config.reply_to ? { reply_to: config.reply_to } : {}),
       to: [String(to)],
       subject: String(subject),
       text: String(message),
@@ -247,16 +250,18 @@ async function campayCollect(config: Record<string, string>, params: Record<stri
   return { ok: res.ok, msg: res.ok ? `Collection initiated (ref ${body?.reference})` : (body?.message || `CamPay HTTP ${res.status}`) };
 }
 
-async function shopifyCreateCustomer(config: Record<string, string>, params: Record<string, unknown>): Promise<ActionResult> {
+// Shopify goes through _shared/shopify.ts (token from integration_secrets,
+// client-credentials renewal, GraphQL Admin API) — see the dispatch below.
+async function shopifyCreateCustomer(db: SupabaseClient, integ: ShopifyIntegration, params: Record<string, unknown>): Promise<ActionResult> {
   const email = params.email;
   if (!email) return { ok: false, msg: "Missing email" };
-  const res = await fetch(`https://${config.shop_domain}/admin/api/2025-10/customers.json`, {
-    method: "POST",
-    headers: { "X-Shopify-Access-Token": config.access_token, "Content-Type": "application/json" },
-    body: JSON.stringify({ customer: { email, first_name: params.first_name || "", last_name: params.last_name || "" } }),
-  });
-  const body = await res.json().catch(() => null);
-  return { ok: res.ok, msg: res.ok ? `Customer #${body?.customer?.id} created` : (JSON.stringify(body?.errors) || `Shopify HTTP ${res.status}`) };
+  const r = await shopifyGraphql<{ customerCreate: { customer: { id: string } | null; userErrors: { field: string[] | null; message: string }[] } }>(db, integ,
+    `mutation AtlasCustomerCreate($input: CustomerInput!) { customerCreate(input: $input) { customer { id } userErrors { field message } } }`,
+    { input: { email: String(email), firstName: String(params.first_name || ""), lastName: String(params.last_name || ""), ...(params.phone ? { phone: String(params.phone) } : {}) } });
+  if (!r.ok) return { ok: false, msg: r.msg };
+  const errs = r.data.customerCreate.userErrors;
+  if (errs.length) return { ok: false, msg: errs.map((e) => e.message).join("; ") };
+  return { ok: true, msg: `Customer ${r.data.customerCreate.customer?.id.split("/").pop()} created in Shopify` };
 }
 
 async function woocommerceCreateCustomer(config: Record<string, string>, params: Record<string, unknown>): Promise<ActionResult> {
@@ -400,7 +405,8 @@ const ACTIONS: Record<string, { provider: string; run: (config: Record<string, s
   wave_create_checkout: { provider: "wave", run: waveCreateCheckout },
   chapa_initialize: { provider: "chapa", run: chapaInitialize },
   campay_collect: { provider: "campay", run: campayCollect },
-  shopify_create_customer: { provider: "shopify", run: shopifyCreateCustomer },
+  // shopify_create_customer: handled separately (needs the server-side token store)
+  shopify_create_customer: { provider: "shopify", run: async () => ({ ok: false, msg: "unreachable" }) },
   woocommerce_create_customer: { provider: "woocommerce", run: woocommerceCreateCustomer },
   paystack_payment_link: { provider: "paystack", run: paystackPaymentLink },
   flutterwave_payment_link: { provider: "flutterwave", run: flutterwavePaymentLink },
@@ -493,9 +499,27 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    let integQuery = supabaseClient.from("integrations").select("config").eq("provider", handler.provider).eq("status", "connected");
+    let integQuery = supabaseClient.from("integrations").select("id, org_id, config").eq("provider", handler.provider).eq("status", "connected");
     if (isInternalCall) integQuery = integQuery.eq("org_id", callerOrgId);
-    const { data: integ } = await integQuery.maybeSingle();
+    let { data: integ } = await integQuery.maybeSingle();
+    // White label (Enterprise): with no Resend app of their own, e-mails go
+    // out through the platform's Resend account FROM the org's verified domain.
+    let whiteLabelFrom: { from: string; reply_to?: string } | null = null;
+    if (!integ && action === "send_email") {
+      const admin = createClient(Deno.env.get("SUPABASE_URL")!, serviceRoleKey);
+      let orgId = callerOrgId;
+      if (!orgId && callerId) orgId = (await admin.from("profiles").select("org_id").eq("id", callerId).maybeSingle()).data?.org_id ?? null;
+      if (orgId) {
+        const { data: wl } = await admin.from("org_white_label").select("email_domain, email_status, from_name, from_local, reply_to, brand_name").eq("org_id", orgId).maybeSingle();
+        const { data: org } = await admin.from("organizations").select("name, plan").eq("id", orgId).maybeSingle();
+        const platformKey = await getSecret("RESEND_API_KEY");
+        if (wl?.email_domain && wl.email_status === "verified" && org?.plan === "enterprise" && platformKey) {
+          const name = String(wl.from_name || wl.brand_name || org.name || "").replace(/[<>"]/g, "").trim();
+          whiteLabelFrom = { from: `${name ? `${name} ` : ""}<${wl.from_local || "hello"}@${wl.email_domain}>`, reply_to: wl.reply_to || undefined };
+          integ = { id: "white-label", org_id: orgId, config: { api_key: platformKey, from_email: whiteLabelFrom.from, reply_to: wl.reply_to || "" } };
+        }
+      }
+    }
     if (!integ) {
       return new Response(JSON.stringify({ ok: false, msg: `${handler.provider} is not connected for this organization.` }), {
         status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -537,7 +561,9 @@ Deno.serve(async (req: Request) => {
       p.agent_email = me?.email || callerEmail || "";
     }
 
-    const result = await handler.run(integ.config as Record<string, string>, p);
+    const result = action === "shopify_create_customer"
+      ? await shopifyCreateCustomer(createClient(Deno.env.get("SUPABASE_URL")!, serviceRoleKey), integ as ShopifyIntegration, p)
+      : await handler.run(integ.config as Record<string, string>, p);
     // Never echo a resolved e-mail/phone back to a browser that may not see it.
     for (const v of scrub) if (v.length > 3) result.msg = result.msg.split(v).join("•••");
     return new Response(JSON.stringify(result), { headers: { ...corsHeaders, "Content-Type": "application/json" } });

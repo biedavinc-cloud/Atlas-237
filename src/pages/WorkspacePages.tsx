@@ -301,7 +301,18 @@ export function LiveActivityPage() {
   const types = Array.from(new Set(events.map((e) => e.event_type)));
   const shown = filter === 'all' ? events : events.filter((e) => e.event_type === filter);
   const sourceName = (id: string | null) => sources.find((s) => s.id === id)?.name || '';
-  const sample = JSON.stringify({ type: 'deposit', id: 'TX-1001', title: fr ? 'Dépôt' : 'Deposit', amount: 500, currency: 'USD', customer: { email: 'client@exemple.com', phone: '+237670000000', first_name: 'Awa', last_name: 'Ndiaye', external_id: 'MT5-88231' } }, null, 2);
+  const samples: Record<string, { label: { fr: string; en: string }; body: unknown }[]> = {
+    trading: [
+      { label: { fr: 'Format générique (back-office)', en: 'Generic format (back office)' }, body: { type: 'deposit', id: 'TX-1001', title: fr ? 'Dépôt' : 'Deposit', amount: 500, currency: 'USD', customer: { email: 'client@exemple.com', phone: '+237670000000', first_name: 'Awa', last_name: 'Ndiaye', external_id: '88231' } } },
+      { label: { fr: 'Transaction MetaTrader 5 (telle que renvoyée par l’API Web/Manager)', en: 'MetaTrader 5 deal (as returned by the Web/Manager API)' }, body: { Deal: 1048576, Login: 88231, Action: 2, Entry: 0, Symbol: '', Volume: 0, Price: 0, Profit: 500, Time: 1764936000, Comment: 'Deposit #TX-1001' } },
+      { label: { fr: 'Compte MetaTrader ouvert', en: 'MetaTrader account opened' }, body: { Login: 88231, Group: 'real\\standard', Name: 'Awa Ndiaye', Email: 'client@exemple.com', Phone: '+237670000000', Leverage: 100 } },
+    ],
+    zanldo: [
+      { label: { fr: 'Commande payée', en: 'Order paid' }, body: { event: 'order.paid', data: { order: { id: 'ZL-55012', number: '55012', total: 42500, currency: 'XOF', items: [{ name: fr ? 'Sac en cuir' : 'Leather bag', quantity: 1, price: 42500 }], customer: { email: 'client@exemple.com', phone: '+221770000000', first_name: 'Awa', last_name: 'Ndiaye' } } } } },
+      { label: { fr: 'Avis client', en: 'Customer review' }, body: { event: 'review.created', data: { review: { id: 'RV-901', rating: 5, comment: fr ? 'Livraison rapide' : 'Fast delivery', product: fr ? 'Sac en cuir' : 'Leather bag', customer: { email: 'client@exemple.com' } } } } },
+    ],
+  };
+  const kindSamples = (kind: string) => samples[kind] || samples.trading.slice(0, 1);
 
   return (
     <div className="animate-fade-in space-y-6">
@@ -380,8 +391,15 @@ export function LiveActivityPage() {
               </>
             ) : (
               <>
-                <p>{fr ? 'Votre plateforme (ou votre développeur) envoie un POST à chaque événement client. Atlas retrouve le client par e-mail ou téléphone et l’affiche ici. Un même « id » n’est jamais compté deux fois.' : 'Your platform (or your developer) sends a POST for each customer event. Atlas finds the customer by e-mail or phone and shows it here. The same "id" is never counted twice.'}</p>
-                <pre className="overflow-x-auto rounded-lg bg-navy-950 p-3 text-xs leading-5 text-ink-100"><code>{`curl -X POST ${endpoint} \\\n  -H "Authorization: Bearer ${newKey.key}" \\\n  -H "Content-Type: application/json" \\\n  -d '${sample}'`}</code></pre>
+                <p>{fr ? 'Votre plateforme (ou votre développeur) envoie un POST à chaque événement client. Atlas retrouve le client par identifiant de compte, e-mail ou téléphone et l’affiche ici. Un même « id » n’est jamais compté deux fois.' : 'Your platform (or your developer) sends a POST for each customer event. Atlas finds the customer by account id, e-mail or phone and shows it here. The same "id" is never counted twice.'}</p>
+                {kindSamples(newKey.kind).map((smp) => (
+                  <div key={smp.label.en}>
+                    <p className="mb-1 text-xs font-semibold text-ink-700">{smp.label[fr ? 'fr' : 'en']}</p>
+                    <pre className="overflow-x-auto rounded-lg bg-navy-950 p-3 text-xs leading-5 text-ink-100"><code>{`curl -X POST ${endpoint} \\\n  -H "Authorization: Bearer ${newKey.key}" \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify(smp.body, null, 2)}'`}</code></pre>
+                  </div>
+                ))}
+                {newKey.kind === 'trading' && <p className="text-xs text-ink-600">{fr ? 'Sur chaque fiche client, Atlas tient à jour le numéro de compte, le premier dépôt (FTD, signalé dans le flux), les dépôts nets, le dernier dépôt et le dernier ordre. Les transactions MT5 (Action 0/1 = achat/vente, 2 = dépôt/retrait selon le signe, 3 = crédit, 6 = bonus) et les deals cTrader sont reconnus tels quels.' : 'On each client record Atlas keeps the account number, first deposit (FTD, flagged in the feed), net deposits, last deposit and last trade up to date. MT5 deals (Action 0/1 = buy/sell, 2 = deposit/withdrawal by sign, 3 = credit, 6 = bonus) and cTrader deals are recognised as they are.'}</p>}
+                {newKey.kind === 'zanldo' && <p className="text-xs text-ink-600">{fr ? 'Chaque commande Zanldo crée ou met à jour une commande dans Atlas (Ventes → Commandes) avec ses articles, rattachée au client. Événements : order.created, order.paid, order.shipped, order.delivered, order.cancelled, review.created.' : 'Each Zanldo order creates or updates an order in Atlas (Sales → Orders) with its items, linked to the customer. Events: order.created, order.paid, order.shipped, order.delivered, order.cancelled, review.created.'}</p>}
                 <p className="text-xs text-ink-500">{fr ? 'Plusieurs à la fois : {"events": [ … ]} (100 max). Types libres : deposit, withdrawal, trade, order, refund, login, kyc… MT4/MT5/cTrader n’envoient pas de webhook eux-mêmes : branchez votre back-office ou votre pont (bridge) sur cette adresse.' : 'Several at once: {"events": [ … ]} (100 max). Free types: deposit, withdrawal, trade, order, refund, login, kyc… MT4/MT5/cTrader do not send webhooks themselves: plug your back office or bridge into this address.'}</p>
               </>
             )}

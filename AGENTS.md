@@ -135,7 +135,7 @@ and individual pages. Tables expected: contacts, companies, leads, deals, pipeli
 activities, products, quotes, orders, invoices, payments, campaigns, tickets, ai_agents,
 ai_tasks, approvals, workflows, ai_memory, knowledge_documents, integrations, api_keys,
 webhooks, notifications, audit_logs, profiles, organizations. SQL migrations are at
-`supabase/migrations/` (latest: `20261116114213_058_advisor_cleanup.sql`).
+`supabase/migrations/` (latest: `20261205125145_059_enterprise_sales_shopify_whitelabel.sql`).
 - Whenever you add or edit a `ListPage` `formFields` array, or a direct
   `supabase.from(table).insert({...})` / `.update({...})` call anywhere else,
   double-check every key against the table's real columns in
@@ -1365,3 +1365,80 @@ or inline `lang === 'fr' ? '...' : '...'` ternaries. Key files verified:
   with its own title/description/canonical/hreflang/JSON-LD and real text
   for these pages, the blog and every article, and `/en`. Add new public
   pages there and to `public/sitemap.xml`.
+
+## Language precedence & demo language (Dec 2026)
+- `localStorage['atlas-lang']` (the language last chosen on this device) wins
+  over `profiles.language` and is written back to the profile; `setLanguage`
+  also persists to the profile. Public routes (`/`, `/auth`, `/legal/*`,
+  `/contact-sales`) force the URL language for logged-out visitors ("/" = fr,
+  "/en/…" = en).
+- `/demo` and `/en/demo` set `atlas-lang` in `src/lib/demo/mode.ts` BEFORE the
+  demo client seeds its data (the client reads it at module load). The seed is
+  translated to English through `src/lib/demo/seedEn.ts` (`translateSeed`);
+  add every new French seed string there. Audits: `tools/i18n_audit.py` and
+  `tools/i18n_audit2.py` (outside the repo, Playwright on `vite preview`).
+
+## Enterprise = "Contact sales" (059, Dec 2026)
+- Enterprise has NO public price anywhere (landing card "Sur devis", matrix,
+  Billing card, UpgradeGate, JSON-LD, llms.txt, legal pricing/terms, SEO pages,
+  blog). CTA → `/contact-sales` (`ContactSalesPage`, `ContactSalesForm`) →
+  edge function `sales-inquiry` (verify_jwt=false, honeypot, 5/h per IP hash,
+  notifies sales@liafrik.com through the platform Resend key) →
+  `sales_inquiries`. Super admins work them at `/super-admin/sales`
+  (`SalesInquiriesPage`): status, negotiated price/cycle, notes, and
+  "Activate Enterprise" = `admin_set_org_plan(enterprise)` +
+  `admin_set_org_access_until`. Enterprise = every feature incl. `whiteLabel`;
+  it never grants super admin. `PLAN_PRICES.enterprise` is kept only so the
+  payment functions can settle a legacy renewal; `isContactSalesPlan()` hides
+  any self-serve checkout.
+
+## Shopify (client credentials, 059)
+- `supabase/functions/shopify` (owner/admin) + `_shared/shopify.ts`.
+  Modes: `client_credentials` (Dev Dashboard Client ID + secret → POST
+  `https://{shop}/admin/oauth/access_token`, 24 h token cached in
+  `integration_secrets`, renewed 10 min before expiry or on a 401) and
+  `static` (shpat_ token). Legacy rows with `config.access_token` still work.
+  Secrets live ONLY in `integration_secrets` (RLS on, no grants); `config`
+  keeps shop, mode, client_id, scopes, token expiry. `integration_logs`
+  records connect/renewal/sync without secrets. GraphQL Admin API
+  `2026-10` (`SHOPIFY_API_VERSION`). Sync = customers→contacts (dedupe by
+  external id, then e-mail), products (+stock with read_inventory), orders
+  (+order_items); incremental on `updated_at` since `last_sync_at`, 1 000
+  records/resource/run. `external_source/external_id` on contacts/orders/
+  products (partial unique indexes → upsert manually, not `onConflict`).
+  UI: `ShopifyModal` (`src/components/ShopifyConnection.tsx`).
+- Other version bumps: Meta Graph v26.0 (WhatsApp, Facebook OAuth), Anthropic
+  `claude-sonnet-5-5` → fallback `claude-sonnet-4-6`, OpenAI `gpt-5.4-mini` →
+  `gpt-5-mini` → `gpt-4o-mini` (GPT-5 needs `max_completion_tokens`).
+
+## Live feeds: trading & Zanldo (Dec 2026)
+- `events-ingest` trading adapter understands MT5 Web/Manager API deal records
+  (`Deal, Login, Action, Entry, Profit, Volume, Time…`), MT account records,
+  cTrader deals, plus the generic shape; contacts are matched by
+  `external_source='trading'` + login, `custom_fields.trading_login`, e-mail,
+  phone. Contact `custom_fields` keep trading_login, first_deposit_at/amount
+  (an `ftd` event is emitted once), net_deposits, last_deposit_at,
+  last_trade_at, closed_trades → `TradingCard` on the contact page.
+- Zanldo publishes no public API docs: Atlas defines the webhook format
+  (`order.created|paid|shipped|delivered|cancelled`, `review.created`, shown on
+  the Live page). Orders upsert into `orders` (`external_source='zanldo'`).
+  Official logo: `public/brand-logos/zanldo.png` (from zanldo.com/brand).
+
+## White label (Enterprise, 059)
+- `org_white_label` (read by members, written only by edge function
+  `white-label`, owner/admin + plan enterprise): branding (name, colour,
+  favicon, support e-mail, hide platform mentions, sender name/local part,
+  reply-to), own domain (added to the Cloudflare Pages project; customer adds a
+  CNAME to `<project>.pages.dev`; subdomains only), own e-mail domain (Resend
+  Domains API on the platform key; SPF/DKIM records shown; status verified →
+  `integration-action` `send_email` falls back to the platform key FROM
+  `<from_local>@<domain>` when the org has no Resend app; `useConnectedProviders`
+  then reports `resend` as available).
+- Front: `customDomainFromHost()` / `isTenantHost()` / `useTenantHost()` in
+  `src/lib/tenantHost.ts` (`get_org_public_profile_by_host`), white-label
+  sign-in (no Atlas logo/tagline/credits), `injectBrandColor()` re-colours the
+  primary palette, `useWorkspaceBrand()` (AppLayout) applies colour, favicon
+  and tab title in the app. Settings → "Marque blanche" (`WhiteLabelTab`).
+- Owner tasks: each custom domain must be added to Supabase Auth redirect URLs
+  for e-mail links / Google sign-in on that domain; Cloudflare token needs
+  Pages: Edit; Resend key must be set in /super-admin/keys.
