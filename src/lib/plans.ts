@@ -2,6 +2,7 @@
 // Coherent with the pricing grid advertised on the landing page.
 
 import type { Plan } from '@/types';
+import { useCallback, useMemo } from 'react';
 import { useAuth } from '@/context/AuthContext';
 
 /**
@@ -17,14 +18,14 @@ export function usePlanAccess() {
   const plan = organization?.plan || 'starter';
   const exempt = isSuperAdmin || isPlatformExempt;
   const features = exempt ? UNLIMITED_FEATURES : getPlanFeatures(plan);
-  return {
-    plan,
-    isSuperAdmin,
-    isPlatformExempt,
-    features,
-    hasFeature: (feature: keyof Omit<PlanFeatures, 'maxContacts' | 'maxAIEmployees' | 'maxUsers'>) =>
-      exempt ? true : hasFeature(plan, feature),
-  };
+  // Stable identity: pages list hasFeature in useEffect deps. A new function
+  // on every render made those effects reload forever for allowed users
+  // (white label tab, distribution, performance, reviews never finished loading).
+  const has = useCallback(
+    (feature: keyof Omit<PlanFeatures, 'maxContacts' | 'maxAIEmployees' | 'maxUsers'>) => (exempt ? true : hasFeature(plan, feature)),
+    [exempt, plan],
+  );
+  return useMemo(() => ({ plan, isSuperAdmin, isPlatformExempt, features, hasFeature: has }), [plan, isSuperAdmin, isPlatformExempt, features, has]);
 }
 
 const UNLIMITED_FEATURES: PlanFeatures = {

@@ -42,10 +42,17 @@ Deno.serve(async (req) => {
   const { data: org } = await db.from("organizations").select("plan, name").eq("id", orgId).maybeSingle();
   const { data: wlRow } = await db.from("org_white_label").select("*").eq("org_id", orgId).maybeSingle();
   const wl = (wlRow || null) as Record<string, unknown> | null;
-  if (action === "get") return json({ ok: true, enterprise: org?.plan === "enterprise", settings: wl });
+  // Platform staff (super admins, billing-exempt staff) get every feature in the
+  // app, so the white-label actions must accept them too, like the UI does.
+  const [{ data: sa }, { data: ex }] = await Promise.all([
+    db.rpc("is_super_admin", { check_user_id: u.user.id }),
+    db.rpc("is_platform_exempt", { check_user_id: u.user.id }),
+  ]);
+  const staff = sa === true || ex === true;
+  if (action === "get") return json({ ok: true, enterprise: org?.plan === "enterprise" || staff, settings: wl });
 
-  if (!["owner", "admin"].includes(me.role)) return json({ ok: false, msg: t("Réservé au propriétaire et aux admins.", "Only an owner or admin can do this.") }, 403);
-  if (org?.plan !== "enterprise") return json({ ok: false, msg: t("La marque blanche fait partie du plan Enterprise. Contactez notre équipe commerciale.", "White label is part of the Enterprise plan. Contact our sales team.") }, 402);
+  if (!["owner", "admin"].includes(me.role) && !staff) return json({ ok: false, msg: t("Réservé au propriétaire et aux admins.", "Only an owner or admin can do this.") }, 403);
+  if (org?.plan !== "enterprise" && !staff) return json({ ok: false, msg: t("La marque blanche fait partie du plan Enterprise. Contactez notre équipe commerciale.", "White label is part of the Enterprise plan. Contact our sales team.") }, 402);
 
   const save = async (patch: Record<string, unknown>) => {
     const { data, error } = await db.from("org_white_label").upsert({ org_id: orgId, ...(wl || {}), ...patch, updated_at: new Date().toISOString() }).select("*").single();
