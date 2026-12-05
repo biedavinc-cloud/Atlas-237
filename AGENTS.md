@@ -1442,3 +1442,13 @@ or inline `lang === 'fr' ? '...' : '...'` ternaries. Key files verified:
 - Owner tasks: each custom domain must be added to Supabase Auth redirect URLs
   for e-mail links / Google sign-in on that domain; Cloudflare token needs
   Pages: Edit; Resend key must be set in /super-admin/keys.
+
+## Deploying edge functions from this sandbox (Dec 2026)
+- Functions changed in commit 7dc3802 (shopify, white-label, integration-action,
+  events-ingest, ai-assistant, oauth-exchange) were deployed through the
+  Supabase MCP as a one-line `index.ts` that imports the file from
+  `raw.githubusercontent.com/biedavinc-cloud/Atlas-237/<commit SHA>/supabase/functions/<name>/index.ts`.
+  Supabase bundles remote imports at deploy time, so production runs exactly
+  that commit and nothing is fetched at runtime. Push first, then deploy with
+  the new SHA (never a branch name). `sales-inquiry` was deployed with its
+  files inline. A CLI deploy (`supabase functions deploy`) replaces either.
