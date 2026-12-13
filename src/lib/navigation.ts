@@ -7,6 +7,7 @@ import {
   UserCog, UsersRound, ShieldCheck, Store, Plug, Webhook, Bell,
   ScrollText, Settings, Wallet, Gauge, Sparkles, Briefcase, ListChecks,
   KeyRound, Radio, Star, Shuffle, Trophy, SlidersHorizontal,
+  CandlestickChart, LineChart, Headset, PhoneCall, MessageCircle,
 } from 'lucide-react';
 
 /**
@@ -27,6 +28,8 @@ export interface NavSection {
   id: string;
   titleKey: string;
   items: NavItem[];
+  /** Only shown when organizations.business_type = 'brokerage' (migration 060). */
+  brokerageOnly?: boolean;
 }
 
 export const NAV_SECTIONS: NavSection[] = [
@@ -53,6 +56,19 @@ export const NAV_SECTIONS: NavSection[] = [
       { to: '/app/calendar', labelKey: 'nav.calendar', icon: Calendar, keywords: 'agenda planning rendez-vous' },
       { to: '/app/live', labelKey: 'nav.liveActivity', icon: Radio, keywords: 'live direct trading deposit dépôt events événements webhook zanldo aircall ringover temps réel' },
       { to: '/app/reviews', labelKey: 'nav.reviews', icon: Star, keywords: 'avis review rating note satisfaction' },
+    ],
+  },
+  {
+    id: 'brokerage',
+    titleKey: 'nav.brokerage',
+    brokerageOnly: true,
+    items: [
+      { to: '/app/brokerage', labelKey: 'nav.brokerageOverview', icon: LineChart, keywords: 'courtage brokerage ftd dépôts deposits retraits withdrawals net' },
+      { to: '/app/traders', labelKey: 'nav.traders', icon: CandlestickChart, keywords: 'trader client compte account kyc rétention retention segment' },
+      { to: '/app/contact-center', labelKey: 'nav.contactCenter', icon: Headset, keywords: 'agents appels calls conversions centre de contact call center' },
+      { to: '/app/trading-platforms', labelKey: 'nav.tradingPlatforms', icon: Radio, keywords: 'mt4 mt5 metatrader ctrader dxtrade match-trader tradingview plateforme connecteur sync' },
+      { to: '/app/telephony', labelKey: 'nav.telephony', icon: PhoneCall, keywords: 'dialer sip voip twilio telnyx vicidial aircall five9 opérateur carrier' },
+      { to: '/app/whatsapp-numbers', labelKey: 'nav.whatsappNumbers', icon: MessageCircle, keywords: 'whatsapp cloud api numéro number meta' },
     ],
   },
   {
@@ -121,6 +137,11 @@ export const NAV_SECTIONS: NavSection[] = [
     ],
   },
 ];
+
+/** Sections visible for this organization (the brokerage suite only for brokerages). */
+export function visibleSections(isBrokerage: boolean): NavSection[] {
+  return NAV_SECTIONS.filter((s) => !s.brokerageOnly || isBrokerage);
+}
 
 /** Platform-level pages, only shown to super admins. */
 export const SUPER_ADMIN_ITEMS: NavItem[] = [

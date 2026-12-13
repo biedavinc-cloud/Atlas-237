@@ -1,0 +1,652 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  Plus, Loader2, RefreshCw, Plug, KeyRound, Trash2, CheckCircle2, AlertCircle, ExternalLink, Copy, Check, PhoneCall, MessageCircle,
+  Headset, Users, ArrowDownLeft, CircleDot, Info, Settings2,
+} from 'lucide-react';
+import { supabase } from '@/lib/supabase';
+import { useAuth } from '@/context/AuthContext';
+import { PageHeader, Badge, StatCard } from '@/components/ui';
+import { Modal } from '@/components/Modal';
+import { Loading } from '@/components/Loading';
+import { callFunction } from '@/lib/functions';
+import {
+  PLATFORMS, DIALERS, SIP_PROVIDERS, CONN_STATUS, AGENT_STATUS, money, ago, tr, type PlatformDef, type ProviderDef, type FieldDef,
+} from '@/lib/brokerage';
+import { BrokerageGate, useTeamPeople, personName } from '@/pages/BrokeragePages';
+
+type Row = Record<string, unknown>;
+type Caps = { test: boolean; syncAccounts: boolean; syncTransactions: boolean; syncPositions: boolean; createAccount: boolean; presence: boolean };
+
+function StatusBadge({ s, fr }: { s: string; fr: boolean }) {
+  const d = CONN_STATUS[s] || CONN_STATUS.not_connected;
+  return <Badge variant={d.variant}>{tr(d, fr)}</Badge>;
+}
+function Result({ r }: { r: { ok: boolean; msg: string } | null }) {
+  if (!r) return null;
+  return <p className={`flex items-start gap-2 rounded-lg px-3 py-2 text-sm ${r.ok ? 'bg-success-50 text-success-700' : 'bg-error-50 text-error-700'}`}>{r.ok ? <CheckCircle2 size={15} className="mt-0.5 flex-none" /> : <AlertCircle size={15} className="mt-0.5 flex-none" />}<span className="break-words">{r.msg}</span></p>;
+}
+function CopyBtn({ text }: { text: string }) {
+  const [ok, setOk] = useState(false);
+  return <button type="button" className="btn-icon h-8 w-8" aria-label="Copy" onClick={() => { navigator.clipboard.writeText(text); setOk(true); setTimeout(() => setOk(false), 1500); }}>{ok ? <Check size={14} /> : <Copy size={14} />}</button>;
+}
+
+function FieldInputs({ fields, values, set, secretsSet, fr }: { fields: FieldDef[]; values: Record<string, string>; set: (k: string, v: string) => void; secretsSet: string[]; fr: boolean }) {
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      {fields.map((f) => (
+        <label key={f.key} className="block text-sm font-medium text-ink-700">{tr(f.label, fr)}
+          <input className="input mt-1" type={f.secret ? 'password' : 'text'} autoComplete="off" value={values[f.key] || ''} onChange={(e) => set(f.key, e.target.value)}
+            placeholder={f.secret && secretsSet.includes(f.key) ? (fr ? '•••• enregistré (laisser vide pour garder)' : '•••• saved (leave blank to keep)') : f.placeholder || ''} />
+          {f.help && <span className="mt-0.5 block text-xs text-ink-500">{tr(f.help, fr)}</span>}
+        </label>
+      ))}
+    </div>
+  );
+}
+
+/* ═════════════════════ Trading platforms ═════════════════════ */
+
+export function TradingPlatformsPage() {
+  const { language } = useAuth();
+  const fr = language === 'fr';
+  const [data, setData] = useState<{ connections: Row[]; runs: Row[]; capabilities: Record<string, Caps>; secrets_set: Record<string, string[]>; can_manage: boolean } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ platform: PlatformDef; conn?: Row } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [result, setResult] = useState<Record<string, { ok: boolean; msg: string }>>({});
+  const [webhook, setWebhook] = useState<{ key: string; endpoint: string; platform: string } | null>(null);
+
+  const load = useCallback(async () => {
+    const r = await callFunction<NonNullable<typeof data>>('trading-connector', { action: 'list' });
+    if (!r.ok) { setErr(r.msg || (fr ? 'Connexions illisibles.' : 'Could not load connections.')); return; }
+    setErr(null); setData(r as NonNullable<typeof data>);
+  }, [fr]);
+  useEffect(() => { load(); }, [load]);
+
+  async function act(conn: Row, action: 'test' | 'sync' | 'webhook_key' | 'delete') {
+    if (action === 'delete' && !confirm(fr ? `Supprimer la connexion « ${conn.label} » ? Les comptes et opérations déjà synchronisés restent dans Atlas.` : `Delete connection “${conn.label}”? Accounts and transactions already synced stay in Atlas.`)) return;
+    if (action === 'webhook_key' && conn.event_source_id && !confirm(fr ? 'Générer une nouvelle clé ? L’ancienne cessera de fonctionner.' : 'Generate a new key? The old one will stop working.')) return;
+    setBusy(`${conn.id}:${action}`);
+    const r = await callFunction<{ key?: string; endpoint?: string; stats?: Row }>('trading-connector', { action, id: conn.id });
+    setBusy(null);
+    if (action === 'webhook_key' && r.ok && r.key) setWebhook({ key: r.key, endpoint: r.endpoint || '', platform: String(conn.platform) });
+    const stats = r.stats as Row | undefined;
+    const msg = action === 'sync' && r.ok && stats ? (fr ? `Synchronisé : ${stats.accounts} compte(s), ${stats.transactions} opération(s), ${stats.positions} position(s).${(stats.notes as string[])?.length ? ` ${(stats.notes as string[]).join(' ')}` : ''}` : `Synced: ${stats.accounts} account(s), ${stats.transactions} transaction(s), ${stats.positions} position(s).${(stats.notes as string[])?.length ? ` ${(stats.notes as string[]).join(' ')}` : ''}`) : r.msg || (r.ok ? 'OK' : 'Erreur');
+    setResult((x) => ({ ...x, [String(conn.id)]: { ok: r.ok, msg } }));
+    load();
+  }
+
+  return (
+    <BrokerageGate>
+      <div className="animate-fade-in space-y-6">
+        <PageHeader title={fr ? 'Plateformes de trading' : 'Trading platforms'}
+          subtitle={fr ? 'Chaque connexion n’utilise que ce que l’API de la plateforme permet réellement. Les identifiants sont chiffrés côté serveur et ne reviennent jamais dans le navigateur. Synchronisation automatique toutes les 10 minutes.' : 'Each connection only uses what the platform’s API really allows. Credentials are encrypted server-side and never come back to the browser. Automatic sync every 10 minutes.'} />
+        {err && <Result r={{ ok: false, msg: err }} />}
+        {!data && !err ? <Loading /> : data && (
+          <>
+            {data.connections.length > 0 && (
+              <section className="space-y-3">
+                <h2 className="text-sm font-semibold text-ink-700">{fr ? 'Vos connexions' : 'Your connections'}</h2>
+                {data.connections.map((c) => {
+                  const p = PLATFORMS.find((x) => x.id === c.platform)!;
+                  const caps = data.capabilities[String(c.platform)];
+                  const id = String(c.id);
+                  return (
+                    <div key={id} className="card p-4">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="font-semibold text-ink-900">{String(c.label)} <span className="font-normal text-ink-500">· {p?.name} · {String(c.environment)}</span></p>
+                          <p className="mt-0.5 text-xs text-ink-500">
+                            {c.mode === 'api' ? `${fr ? 'API' : 'API'} · ${String(c.base_url || (fr ? 'adresse manquante' : 'address missing'))}` : (fr ? 'Flux d’événements signé (webhook / pont)' : 'Signed event feed (webhook / bridge)')}
+                            {' · '}{fr ? 'Dernière synchro' : 'Last sync'} : {ago(c.last_sync_at as string, fr)}{c.last_success_at ? ` · ${fr ? 'dernier succès' : 'last success'} ${ago(c.last_success_at as string, fr)}` : ''}
+                          </p>
+                          {c.last_error ? <p className="mt-1 text-xs text-error-600">{String(c.last_error)}</p> : null}
+                        </div>
+                        <StatusBadge s={String(c.status)} fr={fr} />
+                      </div>
+                      {caps && (
+                        <div className="mt-3 flex flex-wrap gap-1.5 text-[11px]">
+                          {([['syncAccounts', fr ? 'Comptes' : 'Accounts'], ['syncTransactions', fr ? 'Dépôts/retraits par API' : 'Deposits/withdrawals via API'], ['syncPositions', 'Positions'], ['createAccount', fr ? 'Ouverture de compte' : 'Account opening'], ['presence', fr ? 'Présence (événements)' : 'Presence (events)']] as const).map(([k, l]) => (
+                            <span key={k} className={`rounded-full px-2 py-0.5 font-semibold ${caps[k] ? 'bg-success-50 text-success-700' : 'bg-ink-50 text-ink-400 line-through'}`}>{l}</span>
+                          ))}
+                        </div>
+                      )}
+                      {data.can_manage && (
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          {c.mode === 'api' && <button className="btn-secondary btn-sm" disabled={!!busy} onClick={() => act(c, 'test')}>{busy === `${id}:test` ? <Loader2 size={14} className="animate-spin" /> : <Plug size={14} />} {fr ? 'Tester' : 'Test'}</button>}
+                          {c.mode === 'api' && <button className="btn-secondary btn-sm" disabled={!!busy || c.status !== 'connected'} onClick={() => act(c, 'sync')}>{busy === `${id}:sync` ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />} {fr ? 'Synchroniser maintenant' : 'Sync now'}</button>}
+                          <button className="btn-secondary btn-sm" disabled={!!busy} onClick={() => act(c, 'webhook_key')}><KeyRound size={14} /> {c.event_source_id ? (fr ? 'Nouvelle clé d’événements' : 'New event key') : (fr ? 'Clé d’événements' : 'Event key')}</button>
+                          <button className="btn-secondary btn-sm" onClick={() => setEditing({ platform: p, conn: c })}><Settings2 size={14} /> {fr ? 'Réglages' : 'Settings'}</button>
+                          <button className="btn-icon hover:text-error-600" aria-label={fr ? 'Supprimer' : 'Delete'} onClick={() => act(c, 'delete')}><Trash2 size={14} /></button>
+                        </div>
+                      )}
+                      {result[id] && <div className="mt-3"><Result r={result[id]} /></div>}
+                    </div>
+                  );
+                })}
+              </section>
+            )}
+            <section>
+              <h2 className="mb-3 text-sm font-semibold text-ink-700">{fr ? 'Ajouter une plateforme' : 'Add a platform'}</h2>
+              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                {PLATFORMS.map((p) => {
+                  const caps = data.capabilities[p.id];
+                  return (
+                    <div key={p.id} className="card flex flex-col p-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <div><p className="font-semibold text-ink-900">{p.name}</p><p className="text-xs text-ink-500">{p.vendor}</p></div>
+                        <Badge variant={caps?.test ? 'primary' : 'neutral'}>{caps?.test ? 'API' : (fr ? 'Événements' : 'Events')}</Badge>
+                      </div>
+                      <p className="mt-2 flex-1 text-sm text-ink-600">{tr(p.how, fr)}</p>
+                      <div className="mt-3 flex items-center justify-between gap-2">
+                        {p.docs ? <a href={p.docs} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-semibold text-primary-700 hover:underline">{fr ? 'Documentation' : 'Docs'} <ExternalLink size={11} /></a> : <span />}
+                        {data.can_manage && <button className="btn-primary btn-sm" onClick={() => setEditing({ platform: p })}><Plus size={14} /> {fr ? 'Connecter' : 'Connect'}</button>}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+            <EventFormat fr={fr} />
+            {data.runs.length > 0 && (
+              <section className="card overflow-hidden">
+                <div className="card-header"><h2 className="card-title">{fr ? 'Historique de synchronisation' : 'Sync history'}</h2></div>
+                <div className="overflow-x-auto"><table className="w-full text-sm">
+                  <thead><tr className="bg-ink-50/60"><th className="th text-start">{fr ? 'Quand' : 'When'}</th><th className="th text-start">{fr ? 'Connexion' : 'Connection'}</th><th className="th text-start">Action</th><th className="th text-start">{fr ? 'Résultat' : 'Result'}</th><th className="th text-start">{fr ? 'Détail' : 'Detail'}</th></tr></thead>
+                  <tbody>{data.runs.map((r) => {
+                    const st = (r.stats || {}) as Row;
+                    const c = data.connections.find((x) => x.id === r.connection_id);
+                    return (
+                      <tr key={String(r.id)} className="border-t border-ink-50">
+                        <td className="px-3 py-2 text-ink-600">{new Date(String(r.started_at)).toLocaleString(language, { dateStyle: 'short', timeStyle: 'short' })}</td>
+                        <td className="px-3 py-2">{c ? String(c.label) : '—'}</td>
+                        <td className="px-3 py-2">{String(r.action)}</td>
+                        <td className="px-3 py-2"><Badge variant={r.status === 'success' ? 'success' : r.status === 'error' ? 'error' : r.status === 'running' ? 'primary' : 'warning'}>{String(r.status)}</Badge></td>
+                        <td className="max-w-md truncate px-3 py-2 text-xs text-ink-500" title={String(r.error || '')}>{r.error ? String(r.error) : st.accounts !== undefined ? `${st.accounts} ${fr ? 'comptes' : 'accounts'} · ${st.transactions} ${fr ? 'opérations' : 'transactions'} · ${st.positions} positions · ${Math.round(Number(st.ms || 0) / 100) / 10} s` : st.login ? `login ${String(st.login)}` : ''}</td>
+                      </tr>
+                    );
+                  })}</tbody>
+                </table></div>
+              </section>
+            )}
+          </>
+        )}
+        {editing && <PlatformModal def={editing.platform} conn={editing.conn} secretsSet={editing.conn ? data?.secrets_set[String(editing.conn.id)] || [] : []} onClose={() => setEditing(null)} onSaved={(id) => { setEditing(null); load().then(() => { if (editing.platform.baseUrl) act({ id, label: '' }, 'test'); }); }} />}
+        <Modal open={!!webhook} onClose={() => setWebhook(null)} title={fr ? 'Clé d’événements' : 'Event key'} description={fr ? 'Copiez-la maintenant : seule son empreinte est gardée, elle ne sera plus affichée.' : 'Copy it now: only its fingerprint is kept, it will not be shown again.'}>
+          {webhook && (
+            <div className="space-y-3 text-sm">
+              <div><p className="text-xs font-semibold text-ink-500">{fr ? 'Adresse' : 'Endpoint'}</p><div className="flex items-center gap-2"><code className="flex-1 break-all rounded bg-ink-50 p-2 text-xs">{webhook.endpoint}</code><CopyBtn text={webhook.endpoint} /></div></div>
+              <div><p className="text-xs font-semibold text-ink-500">Authorization: Bearer</p><div className="flex items-center gap-2"><code className="flex-1 break-all rounded bg-ink-50 p-2 text-xs">{webhook.key}</code><CopyBtn text={webhook.key} /></div></div>
+              <p className="text-xs text-ink-500">{fr ? 'À coller dans votre pont MT4/MT5, votre back-office ou la configuration webhook de la plateforme.' : 'Paste it in your MT4/MT5 bridge, your back office or the platform’s webhook settings.'}</p>
+            </div>
+          )}
+        </Modal>
+      </div>
+    </BrokerageGate>
+  );
+}
+
+function EventFormat({ fr }: { fr: boolean }) {
+  const sample = `POST /functions/v1/events-ingest
+Authorization: Bearer atlas_ek_…
+{ "events": [
+  { "type": "deposit", "id": "dep-9812", "amount": 500, "currency": "USD",
+    "occurred_at": "2026-12-13T09:30:00Z",
+    "customer": { "external_id": "100245", "email": "client@exemple.com" },
+    "data": { "login": "100245", "status": "completed", "method": "card" } },
+  { "type": "withdrawal_request", "id": "wd-311", "amount": 200, "currency": "USD",
+    "customer": { "external_id": "100245" } },
+  { "type": "login", "customer": { "external_id": "100245" } }
+] }`;
+  return (
+    <details className="card p-4">
+      <summary className="cursor-pointer text-sm font-semibold text-ink-800">{fr ? 'Format des événements (MT4, DXtrade, TradingView, plateforme maison, ponts)' : 'Event format (MT4, DXtrade, TradingView, in-house platform, bridges)'}</summary>
+      <div className="mt-3 space-y-2 text-sm text-ink-600">
+        <p>{fr ? 'Types : deposit, withdrawal, deposit_request, withdrawal_request, credit, bonus, trade_opened, trade_closed, account_opened, account_updated, login, logout. Statuts : pending, processing, approved, completed, rejected, cancelled. Un événement rejoué avec le même id met à jour la ligne, il ne la double jamais.' : 'Types: deposit, withdrawal, deposit_request, withdrawal_request, credit, bonus, trade_opened, trade_closed, account_opened, account_updated, login, logout. Statuses: pending, processing, approved, completed, rejected, cancelled. Replaying an event with the same id updates the row, it never duplicates it.'}</p>
+        <p>{fr ? 'Les enregistrements bruts de l’API MT5 (Deal, Login, Action…) et les deals cTrader sont aussi acceptés tels quels.' : 'Raw MT5 Web API records (Deal, Login, Action…) and cTrader deals are also accepted as-is.'}</p>
+        <pre className="overflow-x-auto rounded-lg bg-navy-900 p-3 text-xs text-white">{sample}</pre>
+      </div>
+    </details>
+  );
+}
+
+function PlatformModal({ def, conn, secretsSet, onClose, onSaved }: { def: PlatformDef; conn?: Row; secretsSet: string[]; onClose: () => void; onSaved: (id: string) => void }) {
+  const { language } = useAuth();
+  const fr = language === 'fr';
+  const cfg = (conn?.config || {}) as Row;
+  const [label, setLabel] = useState(String(conn?.label || def.name));
+  const [env, setEnv] = useState(String(conn?.environment || 'live'));
+  const [baseUrl, setBaseUrl] = useState(String(conn?.base_url || ''));
+  const [vals, setVals] = useState<Record<string, string>>(() => Object.fromEntries(def.fields.filter((f) => !f.secret).map((f) => [f.key, cfg[f.key] === undefined ? '' : String(cfg[f.key])])));
+  const [autoCreate, setAutoCreate] = useState(cfg.auto_create_contacts !== false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  async function save() {
+    setBusy(true); setErr(null);
+    const config: Row = { auto_create_contacts: autoCreate };
+    const secret: Row = {};
+    for (const f of def.fields) { const v = (vals[f.key] || '').trim(); if (f.secret) { if (v) secret[f.key] = v; } else if (v) config[f.key] = v; }
+    const r = await callFunction<{ id: string }>('trading-connector', { action: 'save', id: conn?.id, platform: def.id, label, environment: env, base_url: baseUrl || null, config, secret });
+    setBusy(false);
+    if (!r.ok) { setErr(r.msg || 'Erreur'); return; }
+    onSaved(r.id);
+  }
+  return (
+    <Modal open onClose={onClose} size="lg" title={`${conn ? (fr ? 'Réglages' : 'Settings') : (fr ? 'Connecter' : 'Connect')} · ${def.name}`} description={tr(def.how, fr)}>
+      <div className="space-y-3">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block text-sm font-medium text-ink-700">{fr ? 'Nom de la connexion' : 'Connection name'}<input className="input mt-1" value={label} onChange={(e) => setLabel(e.target.value)} maxLength={80} /></label>
+          <label className="block text-sm font-medium text-ink-700">{fr ? 'Environnement' : 'Environment'}
+            <select className="input mt-1" value={env} onChange={(e) => setEnv(e.target.value)}><option value="live">{fr ? 'Réel (live)' : 'Live'}</option><option value="demo">Demo</option><option value="sandbox">Sandbox / UAT</option></select>
+          </label>
+        </div>
+        {def.baseUrl && <label className="block text-sm font-medium text-ink-700">{tr(def.baseUrl.label, fr)}<input className="input mt-1" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value.trim())} placeholder={def.baseUrl.placeholder} inputMode="url" /></label>}
+        {def.fields.length > 0 && <FieldInputs fields={def.fields} values={vals} set={(k, v) => setVals((x) => ({ ...x, [k]: v }))} secretsSet={secretsSet} fr={fr} />}
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={autoCreate} onChange={(e) => setAutoCreate(e.target.checked)} /> {fr ? 'Créer un contact pour un compte inconnu (sinon, seuls les comptes déjà reliés à un contact sont suivis)' : 'Create a contact for an unknown account (otherwise only accounts already linked to a contact are tracked)'}</label>
+        {!def.baseUrl && <p className="flex items-start gap-2 rounded-lg bg-ink-50 p-3 text-xs text-ink-600"><Info size={14} className="mt-0.5 flex-none" />{fr ? 'Après l’enregistrement, générez la clé d’événements et donnez-la à votre pont ou back-office.' : 'After saving, generate the event key and give it to your bridge or back office.'}</p>}
+        {err && <Result r={{ ok: false, msg: err }} />}
+        <div className="flex justify-end gap-2">
+          <button className="btn-secondary btn-sm" onClick={onClose}>{fr ? 'Annuler' : 'Cancel'}</button>
+          <button className="btn-primary btn-sm" disabled={busy || (Boolean(def.baseUrl) && !/^https:\/\//.test(baseUrl))} onClick={save}>{busy && <Loader2 size={14} className="animate-spin" />}{def.baseUrl ? (fr ? 'Enregistrer et tester' : 'Save and test') : (fr ? 'Enregistrer' : 'Save')}</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/* ═════════════════════ Dialers & SIP ═════════════════════ */
+
+interface TelData { connections: Row[]; whatsapp: Row[]; secrets_set: Record<string, string[]>; providers: Record<string, { testable: boolean; fallback: string }>; can_manage: boolean }
+
+function useTelephony() {
+  const [data, setData] = useState<TelData | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    const r = await callFunction<TelData>('telephony-connector', { action: 'list' });
+    if (!r.ok) { setErr(r.msg || 'Erreur'); return; }
+    setErr(null); setData(r as unknown as TelData);
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  return { data, err, load };
+}
+
+export function TelephonyPage() {
+  const { language } = useAuth();
+  const fr = language === 'fr';
+  const { data, err, load } = useTelephony();
+  const [tab, setTab] = useState<'dialer' | 'sip'>('dialer');
+  const [editing, setEditing] = useState<{ def: ProviderDef; conn?: Row } | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [result, setResult] = useState<Record<string, { ok: boolean; msg: string }>>({});
+  const catalog = tab === 'dialer' ? DIALERS : SIP_PROVIDERS;
+
+  async function test(c: Row) {
+    setBusy(String(c.id));
+    const r = await callFunction('telephony-connector', { action: 'test', id: c.id });
+    setBusy(null); setResult((x) => ({ ...x, [String(c.id)]: { ok: r.ok, msg: r.msg || '' } })); load();
+  }
+  async function del(c: Row) {
+    if (!confirm(fr ? `Supprimer « ${c.label} » et ses identifiants ?` : `Delete “${c.label}” and its credentials?`)) return;
+    await callFunction('telephony-connector', { action: 'delete', id: c.id }); load();
+  }
+
+  return (
+    <BrokerageGate>
+      <div className="animate-fade-in space-y-6">
+        <PageHeader title={fr ? 'Dialers & SIP' : 'Dialers & SIP'}
+          subtitle={fr ? 'Trois rôles séparés : l’opérateur SIP transporte les appels, le dialer gère les campagnes, Atlas centralise clients, résultats et enregistrements. Un fournisseur n’est « Connecté » qu’après une vraie réponse de son API.' : 'Three separate roles: the SIP carrier carries calls, the dialer runs campaigns, Atlas centralizes clients, outcomes and recordings. A provider is “Connected” only after a real answer from its API.'} />
+        {err && <Result r={{ ok: false, msg: err }} />}
+        <div className="flex gap-1 rounded-lg bg-ink-50 p-1 sm:w-max" role="tablist">
+          {(['dialer', 'sip'] as const).map((k) => <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`rounded-md px-4 py-1.5 text-sm font-semibold ${tab === k ? 'bg-white text-ink-900 shadow-card' : 'text-ink-500'}`}>{k === 'dialer' ? `Dialers · ${DIALERS.length}` : `SIP & Voice · ${SIP_PROVIDERS.length}`}</button>)}
+        </div>
+        {!data && !err ? <Loading /> : data && (
+          <>
+            {tab === 'sip' && <RoutingSummary conns={data.connections.filter((c) => c.kind === 'sip')} fr={fr} />}
+            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+              {catalog.map((def) => {
+                const mine = data.connections.filter((c) => c.provider === def.id);
+                const prov = data.providers[def.id];
+                const defaultStatus = prov ? (prov.testable ? 'available' : prov.fallback === 'configured' ? 'available' : prov.fallback) : 'available';
+                return (
+                  <div key={def.id} className="card flex flex-col p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="font-semibold text-ink-900">{def.name}</p>
+                      {mine.length ? <StatusBadge s={String(mine[0].status)} fr={fr} /> : <StatusBadge s={defaultStatus} fr={fr} />}
+                    </div>
+                    <p className="mt-2 flex-1 text-xs text-ink-600">{tr(def.note, fr)}</p>
+                    {mine.map((c) => (
+                      <div key={String(c.id)} className="mt-3 rounded-lg border border-ink-100 p-2.5 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-ink-800">{String(c.label)}{c.kind === 'sip' ? ` · ${String(c.route_priority)}` : ''}</span>
+                          <span className="text-ink-400">{c.last_test_at ? ago(c.last_test_at as string, fr) : ''}</span>
+                        </div>
+                        {(c.countries as string[])?.length ? <p className="mt-0.5 text-ink-500">{(c.countries as string[]).join(', ')}</p> : null}
+                        {c.cost_per_minute !== null && c.cost_per_minute !== undefined ? <p className="mt-0.5 text-ink-500">{money(Number(c.cost_per_minute), String(c.cost_currency || '') || null, language)} / min</p> : null}
+                        {c.last_error ? <p className="mt-0.5 text-error-600">{String(c.last_error)}</p> : null}
+                        {data.can_manage && (
+                          <div className="mt-2 flex gap-1.5">
+                            <button className="btn-secondary btn-sm" disabled={busy === c.id} onClick={() => test(c)}>{busy === c.id ? <Loader2 size={13} className="animate-spin" /> : <Plug size={13} />} {fr ? 'Tester' : 'Test'}</button>
+                            <button className="btn-secondary btn-sm" onClick={() => setEditing({ def, conn: c })}><Settings2 size={13} /></button>
+                            <button className="btn-icon h-8 w-8 hover:text-error-600" aria-label={fr ? 'Supprimer' : 'Delete'} onClick={() => del(c)}><Trash2 size={13} /></button>
+                          </div>
+                        )}
+                        {result[String(c.id)] && <div className="mt-2"><Result r={result[String(c.id)]} /></div>}
+                      </div>
+                    ))}
+                    <div className="mt-3 flex items-center justify-between">
+                      {def.docs ? <a href={def.docs} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-semibold text-primary-700 hover:underline">{fr ? 'Documentation' : 'Docs'} <ExternalLink size={11} /></a> : <span />}
+                      {data.can_manage && <button className="btn-primary btn-sm" onClick={() => setEditing({ def })}><Plus size={13} /> {mine.length ? (fr ? 'Autre compte' : 'Another account') : (fr ? 'Configurer' : 'Configure')}</button>}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+        {editing && data && <ProviderModal def={editing.def} conn={editing.conn} secretsSet={editing.conn ? data.secrets_set[String(editing.conn.id)] || [] : []} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />}
+      </div>
+    </BrokerageGate>
+  );
+}
+
+function RoutingSummary({ conns, fr }: { conns: Row[]; fr: boolean }) {
+  if (!conns.length) return null;
+  const order = ['primary', 'secondary', 'backup'];
+  const sorted = [...conns].sort((a, b) => order.indexOf(String(a.route_priority)) - order.indexOf(String(b.route_priority)));
+  return (
+    <section className="card p-4">
+      <h2 className="card-title mb-2">{fr ? 'Routage des appels' : 'Call routing'}</h2>
+      <ol className="space-y-1 text-sm">
+        {sorted.map((c) => (
+          <li key={String(c.id)} className="flex flex-wrap items-center gap-2">
+            <Badge variant={c.route_priority === 'primary' ? 'primary' : 'neutral'}>{c.route_priority === 'primary' ? (fr ? 'Principal' : 'Primary') : c.route_priority === 'secondary' ? (fr ? 'Secondaire' : 'Secondary') : (fr ? 'Secours' : 'Backup')}</Badge>
+            <span className="font-semibold">{String(c.label)}</span>
+            <span className="text-xs text-ink-500">{(c.countries as string[])?.length ? `${fr ? 'pays' : 'countries'} : ${(c.countries as string[]).join(', ')}` : (fr ? 'tous pays' : 'all countries')}</span>
+            <StatusBadge s={String(c.status)} fr={fr} />
+          </li>
+        ))}
+      </ol>
+      <p className="mt-2 text-xs text-ink-500">{fr ? 'Ce plan de routage (priorité, pays, coût) est transmis à votre dialer/PBX, qui exécute la bascule. Atlas ne passe pas d’appel SIP lui-même.' : 'This routing plan (priority, countries, cost) is what your dialer/PBX applies for failover. Atlas does not place SIP calls itself.'}</p>
+    </section>
+  );
+}
+
+function ProviderModal({ def, conn, secretsSet, onClose, onSaved }: { def: ProviderDef; conn?: Row; secretsSet: string[]; onClose: () => void; onSaved: () => void }) {
+  const { language } = useAuth();
+  const fr = language === 'fr';
+  const cfg = (conn?.config || {}) as Row;
+  const [label, setLabel] = useState(String(conn?.label || def.name));
+  const [vals, setVals] = useState<Record<string, string>>(() => Object.fromEntries(def.fields.filter((f) => !f.secret).map((f) => [f.key, cfg[f.key] === undefined ? '' : String(cfg[f.key])])));
+  const [priority, setPriority] = useState(String(conn?.route_priority || 'primary'));
+  const [countries, setCountries] = useState(((conn?.countries as string[]) || []).join(', '));
+  const [cost, setCost] = useState(conn?.cost_per_minute === null || conn?.cost_per_minute === undefined ? '' : String(conn.cost_per_minute));
+  const [costCur, setCostCur] = useState(String(conn?.cost_currency || 'USD'));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  async function save() {
+    setBusy(true); setErr(null);
+    const config: Row = {}; const secret: Row = {};
+    for (const f of def.fields) { const v = (vals[f.key] || '').trim(); if (f.secret) { if (v) secret[f.key] = v; } else if (v) config[f.key] = v; }
+    const r = await callFunction('telephony-connector', {
+      action: 'save', id: conn?.id, provider: def.id, label, config, secret, route_priority: priority,
+      countries: countries.split(/[\s,;]+/).filter(Boolean), cost_per_minute: cost, cost_currency: costCur,
+    });
+    setBusy(false);
+    if (!r.ok) { setErr(r.msg || 'Erreur'); return; }
+    onSaved();
+  }
+  return (
+    <Modal open onClose={onClose} size="lg" title={`${def.name}`} description={tr(def.note, fr)}>
+      <div className="space-y-3">
+        <label className="block text-sm font-medium text-ink-700">{fr ? 'Nom' : 'Name'}<input className="input mt-1" value={label} onChange={(e) => setLabel(e.target.value)} maxLength={80} /></label>
+        <FieldInputs fields={def.fields} values={vals} set={(k, v) => setVals((x) => ({ ...x, [k]: v }))} secretsSet={secretsSet} fr={fr} />
+        {def.kind === 'sip' && (
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="block text-sm font-medium text-ink-700">{fr ? 'Priorité' : 'Priority'}
+              <select className="input mt-1" value={priority} onChange={(e) => setPriority(e.target.value)}><option value="primary">{fr ? 'Principal' : 'Primary'}</option><option value="secondary">{fr ? 'Secondaire' : 'Secondary'}</option><option value="backup">{fr ? 'Secours' : 'Backup'}</option></select>
+            </label>
+            <label className="block text-sm font-medium text-ink-700">{fr ? 'Coût / minute' : 'Cost / minute'}<input className="input mt-1" inputMode="decimal" value={cost} onChange={(e) => setCost(e.target.value.replace(/[^\d.]/g, ''))} /></label>
+            <label className="block text-sm font-medium text-ink-700">{fr ? 'Devise' : 'Currency'}<input className="input mt-1" maxLength={3} value={costCur} onChange={(e) => setCostCur(e.target.value.toUpperCase())} /></label>
+            <label className="block text-sm font-medium text-ink-700 sm:col-span-3">{fr ? 'Pays routés (codes ISO, vide = tous)' : 'Routed countries (ISO codes, empty = all)'}<input className="input mt-1" value={countries} onChange={(e) => setCountries(e.target.value.toUpperCase())} placeholder="FR, BE, CM, CI" /></label>
+          </div>
+        )}
+        <p className="text-xs text-ink-500">{fr ? 'Les champs secrets sont chiffrés côté serveur et ne sont jamais renvoyés au navigateur.' : 'Secret fields are encrypted server-side and never sent back to the browser.'}</p>
+        {err && <Result r={{ ok: false, msg: err }} />}
+        <div className="flex justify-end gap-2">
+          <button className="btn-secondary btn-sm" onClick={onClose}>{fr ? 'Annuler' : 'Cancel'}</button>
+          <button className="btn-primary btn-sm" disabled={busy} onClick={save}>{busy && <Loader2 size={14} className="animate-spin" />}{fr ? 'Enregistrer' : 'Save'}</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/* ═════════════════════ WhatsApp numbers ═════════════════════ */
+
+export function WhatsAppNumbersPage() {
+  const { language } = useAuth();
+  const fr = language === 'fr';
+  const { data, err, load } = useTelephony();
+  const [teams, setTeams] = useState<{ id: string; name: string }[]>([]);
+  const [editing, setEditing] = useState<Row | null | 'new'>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [result, setResult] = useState<Record<string, { ok: boolean; msg: string }>>({});
+  useEffect(() => { supabase.from('teams').select('id,name').order('name').then(({ data: t }) => setTeams((t || []) as typeof teams)); }, []);
+  async function test(n: Row) {
+    setBusy(String(n.id));
+    const r = await callFunction('telephony-connector', { action: 'wa_test', id: n.id });
+    setBusy(null); setResult((x) => ({ ...x, [String(n.id)]: { ok: r.ok, msg: r.msg || '' } })); load();
+  }
+  async function del(n: Row) {
+    if (!confirm(fr ? 'Supprimer ce numéro et son jeton ?' : 'Delete this number and its token?')) return;
+    await callFunction('telephony-connector', { action: 'wa_delete', id: n.id }); load();
+  }
+  return (
+    <BrokerageGate>
+      <div className="animate-fade-in space-y-6">
+        <PageHeader title={fr ? 'Numéros WhatsApp' : 'WhatsApp numbers'}
+          subtitle={fr ? 'API officielle WhatsApp Cloud (Meta) uniquement. Plusieurs numéros par courtier, chacun rattachable à une équipe. Hors de la fenêtre de 24 h après le dernier message du client, Meta n’autorise que des modèles approuvés.' : 'Official WhatsApp Cloud API (Meta) only. Several numbers per brokerage, each can belong to a team. Outside the 24-hour window after the client’s last message, Meta only allows approved templates.'}
+          actions={data?.can_manage ? <button className="btn-primary btn-sm" onClick={() => setEditing('new')}><Plus size={14} /> {fr ? 'Ajouter un numéro' : 'Add a number'}</button> : undefined} />
+        {err && <Result r={{ ok: false, msg: err }} />}
+        {!data && !err ? <Loading /> : data && (
+          data.whatsapp.length === 0 ? (
+            <div className="card p-8 text-center text-sm text-ink-600">
+              <MessageCircle size={24} className="mx-auto mb-2 text-ink-300" />
+              {fr ? 'Aucun numéro. Il vous faut un compte WhatsApp Business (WABA), le Phone number ID du numéro et un jeton d’accès permanent (utilisateur système) de votre application Meta.' : 'No number yet. You need a WhatsApp Business Account (WABA), the number’s Phone number ID and a permanent access token (system user) from your Meta app.'}
+            </div>
+          ) : (
+            <div className="grid gap-3 md:grid-cols-2">
+              {data.whatsapp.map((n) => (
+                <div key={String(n.id)} className="card p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div><p className="font-semibold text-ink-900">{String(n.label)}</p><p className="text-sm text-ink-600">{String(n.display_number || n.phone_number_id)}{n.verified_name ? ` · ${String(n.verified_name)}` : ''}</p></div>
+                    <StatusBadge s={String(n.status)} fr={fr} />
+                  </div>
+                  <p className="mt-2 text-xs text-ink-500">
+                    {fr ? 'Équipe' : 'Team'} : {teams.find((t) => t.id === n.team_id)?.name || (fr ? 'toute l’organisation' : 'whole organization')}
+                    {n.quality_rating ? ` · ${fr ? 'qualité Meta' : 'Meta quality'} ${String(n.quality_rating)}` : ''} · {fr ? 'testé' : 'tested'} {ago(n.last_test_at as string, fr)}
+                  </p>
+                  {n.last_error ? <p className="mt-1 text-xs text-error-600">{String(n.last_error)}</p> : null}
+                  {data.can_manage && (
+                    <div className="mt-3 flex gap-2">
+                      <button className="btn-secondary btn-sm" disabled={busy === n.id} onClick={() => test(n)}>{busy === n.id ? <Loader2 size={13} className="animate-spin" /> : <Plug size={13} />} {fr ? 'Vérifier auprès de Meta' : 'Verify with Meta'}</button>
+                      <button className="btn-secondary btn-sm" onClick={() => setEditing(n)}><Settings2 size={13} /></button>
+                      <button className="btn-icon hover:text-error-600" aria-label={fr ? 'Supprimer' : 'Delete'} onClick={() => del(n)}><Trash2 size={13} /></button>
+                    </div>
+                  )}
+                  {result[String(n.id)] && <div className="mt-2"><Result r={result[String(n.id)]} /></div>}
+                </div>
+              ))}
+            </div>
+          )
+        )}
+        {editing && data && <WaModal n={editing === 'new' ? undefined : editing} teams={teams} tokenSet={editing !== 'new' ? (data.secrets_set[String(editing.id)] || []).includes('access_token') : false} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />}
+      </div>
+    </BrokerageGate>
+  );
+}
+
+function WaModal({ n, teams, tokenSet, onClose, onSaved }: { n?: Row; teams: { id: string; name: string }[]; tokenSet: boolean; onClose: () => void; onSaved: () => void }) {
+  const { language } = useAuth();
+  const fr = language === 'fr';
+  const [f, setF] = useState({ label: String(n?.label || 'WhatsApp'), phone_number_id: String(n?.phone_number_id || ''), waba_id: String(n?.waba_id || ''), team_id: String(n?.team_id || ''), token: '' });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  async function save() {
+    setBusy(true); setErr(null);
+    const r = await callFunction<{ id: string }>('telephony-connector', { action: 'wa_save', id: n?.id, label: f.label, phone_number_id: f.phone_number_id, waba_id: f.waba_id, team_id: f.team_id || null, secret: f.token ? { access_token: f.token } : {} });
+    if (!r.ok) { setBusy(false); setErr(r.msg || 'Erreur'); return; }
+    await callFunction('telephony-connector', { action: 'wa_test', id: r.id });
+    setBusy(false); onSaved();
+  }
+  return (
+    <Modal open onClose={onClose} title={fr ? 'Numéro WhatsApp (Cloud API)' : 'WhatsApp number (Cloud API)'} description={fr ? 'Meta > WhatsApp > Configuration de l’API : Phone number ID et WABA ID. Jeton : utilisateur système avec whatsapp_business_messaging.' : 'Meta > WhatsApp > API setup: Phone number ID and WABA ID. Token: a system user with whatsapp_business_messaging.'}>
+      <div className="space-y-3">
+        <label className="block text-sm font-medium text-ink-700">{fr ? 'Nom' : 'Name'}<input className="input mt-1" value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} /></label>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="block text-sm font-medium text-ink-700">Phone number ID<input className="input mt-1" inputMode="numeric" value={f.phone_number_id} onChange={(e) => setF({ ...f, phone_number_id: e.target.value.replace(/\D/g, '') })} /></label>
+          <label className="block text-sm font-medium text-ink-700">WABA ID<input className="input mt-1" inputMode="numeric" value={f.waba_id} onChange={(e) => setF({ ...f, waba_id: e.target.value.replace(/\D/g, '') })} /></label>
+        </div>
+        <label className="block text-sm font-medium text-ink-700">{fr ? 'Jeton d’accès' : 'Access token'}<input className="input mt-1" type="password" autoComplete="off" value={f.token} onChange={(e) => setF({ ...f, token: e.target.value })} placeholder={tokenSet ? (fr ? '•••• enregistré (laisser vide pour garder)' : '•••• saved (leave blank to keep)') : 'EAAG…'} /></label>
+        <label className="block text-sm font-medium text-ink-700">{fr ? 'Équipe qui utilise ce numéro' : 'Team using this number'}
+          <select className="input mt-1" value={f.team_id} onChange={(e) => setF({ ...f, team_id: e.target.value })}><option value="">{fr ? 'Toute l’organisation' : 'Whole organization'}</option>{teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+        </label>
+        {err && <Result r={{ ok: false, msg: err }} />}
+        <div className="flex justify-end gap-2">
+          <button className="btn-secondary btn-sm" onClick={onClose}>{fr ? 'Annuler' : 'Cancel'}</button>
+          <button className="btn-primary btn-sm" disabled={busy || !f.phone_number_id || (!n && !f.token)} onClick={save}>{busy && <Loader2 size={14} className="animate-spin" />}{fr ? 'Enregistrer et vérifier' : 'Save and verify'}</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/* ═════════════════════ Contact center ═════════════════════ */
+
+export function ContactCenterPage() {
+  const { language, profile } = useAuth();
+  const fr = language === 'fr';
+  const people = useTeamPeople();
+  const [days, setDays] = useState(7);
+  const [teamId, setTeamId] = useState('');
+  const [teams, setTeams] = useState<{ id: string; name: string }[]>([]);
+  const [members, setMembers] = useState<{ team_id: string; user_id: string }[]>([]);
+  const [status, setStatus] = useState<Row[]>([]);
+  const [calls, setCalls] = useState<Row[]>([]);
+  const [tx, setTx] = useState<Row[]>([]);
+  const [online, setOnline] = useState(0);
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(async () => {
+    const from = new Date(Date.now() - days * 86_400_000).toISOString();
+    const [s, c, t, o, tm, mm] = await Promise.all([
+      supabase.from('agent_status').select('user_id,status,updated_at,source'),
+      supabase.from('activities').select('id,user_id,status,metadata,created_at,contact_id').eq('type', 'call').gte('created_at', from).limit(10000),
+      supabase.from('trading_transactions').select('agent_id,kind,status,amount,currency,is_ftd,campaign,created_at').gte('created_at', from).eq('kind', 'deposit').in('status', ['completed', 'approved']).limit(10000),
+      supabase.from('trader_profiles').select('contact_id', { count: 'exact', head: true }).eq('online_status', 'online'),
+      supabase.from('teams').select('id,name').order('name'),
+      supabase.from('team_members').select('team_id,user_id'),
+    ]);
+    setStatus((s.data || []) as Row[]); setCalls((c.data || []) as Row[]); setTx((t.data || []) as Row[]); setOnline(o.count || 0);
+    setTeams((tm.data || []) as typeof teams); setMembers((mm.data || []) as typeof members); setLoading(false);
+  }, [days]);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    const ch = supabase.channel('contact-center').on('postgres_changes', { event: '*', schema: 'public', table: 'agent_status' }, () => load()).subscribe();
+    return () => { supabase.removeChannel?.(ch); };
+  }, [load]);
+
+  async function setMine(s: string) {
+    if (!profile) return;
+    await supabase.from('agent_status').upsert({ user_id: profile.id, org_id: profile.org_id, status: s, source: 'crm', updated_at: new Date().toISOString() }, { onConflict: 'user_id' });
+    load();
+  }
+
+  const inTeam = useCallback((uid: string | null | undefined) => !teamId || members.some((m) => m.team_id === teamId && m.user_id === uid), [teamId, members]);
+  const agents = people.filter((p) => inTeam(p.id));
+  const mainCur = useMemo(() => { const m = new Map<string, number>(); for (const t of tx) m.set(String(t.currency || ''), (m.get(String(t.currency || '')) || 0) + Number(t.amount)); return [...m.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] || null; }, [tx]);
+  const rows = agents.map((p) => {
+    const mineCalls = calls.filter((c) => c.user_id === p.id);
+    const answered = mineCalls.filter((c) => Number(((c.metadata || {}) as Row).duration) > 0);
+    const talk = answered.reduce((n, c) => n + Number(((c.metadata || {}) as Row).duration || 0), 0);
+    const deps = tx.filter((t) => t.agent_id === p.id && (String(t.currency || '') === (mainCur || '')));
+    return {
+      p, st: status.find((s) => s.user_id === p.id), calls: mineCalls.length, answered: answered.length, talk,
+      ftd: deps.filter((d) => d.is_ftd).length, deposits: deps.reduce((n, d) => n + Number(d.amount), 0),
+    };
+  }).sort((a, b) => b.deposits - a.deposits || b.calls - a.calls);
+  const totalCalls = rows.reduce((n, r) => n + r.calls, 0);
+  const totalAnswered = rows.reduce((n, r) => n + r.answered, 0);
+  const totalFtd = rows.reduce((n, r) => n + r.ftd, 0);
+  const totalDep = rows.reduce((n, r) => n + r.deposits, 0);
+  const byState = (k: string) => rows.filter((r) => (r.st?.status || 'offline') === k).length;
+  const myState = String(status.find((s) => s.user_id === profile?.id)?.status || 'offline');
+  const campaigns = useMemo(() => {
+    const m = new Map<string, { n: number; ftd: number; sum: number }>();
+    for (const t of tx) { if (String(t.currency || '') !== (mainCur || '')) continue; const k = String(t.campaign || (fr ? 'sans campagne' : 'no campaign')); const e = m.get(k) || { n: 0, ftd: 0, sum: 0 }; e.n++; if (t.is_ftd) e.ftd++; e.sum += Number(t.amount); m.set(k, e); }
+    return [...m.entries()].sort((a, b) => b[1].sum - a[1].sum);
+  }, [tx, mainCur, fr]);
+
+  return (
+    <BrokerageGate>
+      <div className="animate-fade-in space-y-6">
+        <PageHeader title={fr ? 'Centre de contact' : 'Contact center'}
+          subtitle={fr ? 'Agents, appels et dépôts attribués. L’attribution d’un dépôt est figée à son arrivée (agent assigné à ce moment), jamais recalculée.' : 'Agents, calls and attributed deposits. A deposit’s attribution is frozen when it arrives (agent assigned at that time), never recomputed.'}
+          actions={<div className="flex flex-wrap gap-2">
+            <select className="input h-9 w-auto text-sm" value={teamId} onChange={(e) => setTeamId(e.target.value)} aria-label={fr ? 'Équipe' : 'Team'}><option value="">{fr ? 'Toutes les équipes' : 'All teams'}</option>{teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+            <select className="input h-9 w-auto text-sm" value={days} onChange={(e) => setDays(Number(e.target.value))} aria-label={fr ? 'Période' : 'Period'}>{[1, 7, 30, 90].map((d) => <option key={d} value={d}>{d === 1 ? '24 h' : `${d} ${fr ? 'jours' : 'days'}`}</option>)}</select>
+          </div>} />
+        <section className="card flex flex-wrap items-center gap-3 p-4">
+          <span className="text-sm font-semibold text-ink-700">{fr ? 'Mon statut' : 'My status'}</span>
+          {Object.entries(AGENT_STATUS).map(([k, v]) => (
+            <button key={k} onClick={() => setMine(k)} className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ring-1 ring-inset ${myState === k ? 'bg-primary-50 text-primary-700 ring-primary-200' : 'text-ink-600 ring-ink-200 hover:bg-ink-50'}`}><span className={`h-2 w-2 rounded-full ${v.dot}`} />{tr(v, fr)}</button>
+          ))}
+          <span className="text-xs text-ink-500">{fr ? 'Mis à jour par vous, ou automatiquement par un dialer connecté qui envoie l’état des agents.' : 'Set by you, or automatically by a connected dialer that sends agent states.'}</span>
+        </section>
+        {loading ? <Loading /> : (
+          <>
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <StatCard label={fr ? 'Agents disponibles' : 'Available agents'} value={`${byState('available')}`} hint={`${byState('on_call')} ${fr ? 'en appel' : 'on a call'} · ${byState('break')} ${fr ? 'en pause' : 'on break'}`} icon={<Headset size={18} />} color="success" />
+              <StatCard label={fr ? 'Appels' : 'Calls'} value={String(totalCalls)} hint={`${totalAnswered} ${fr ? 'aboutis (durée > 0)' : 'connected (duration > 0)'}`} icon={<PhoneCall size={18} />} color="primary" />
+              <StatCard label={fr ? 'FTD attribués' : 'Attributed FTDs'} value={String(totalFtd)} hint={money(totalDep, mainCur, language)} icon={<ArrowDownLeft size={18} />} color="accent" />
+              <StatCard label={fr ? 'Traders en ligne' : 'Traders online'} value={String(online)} icon={<CircleDot size={18} />} color="success" to="/app/traders" />
+            </div>
+            <section className="card overflow-hidden">
+              <div className="card-header"><h2 className="card-title">{fr ? 'Agents' : 'Agents'}</h2><span className="text-xs text-ink-500">{mainCur ? `${fr ? 'Dépôts en' : 'Deposits in'} ${mainCur}` : ''}</span></div>
+              {rows.length === 0 ? <p className="px-5 py-6 text-sm text-ink-500">{fr ? 'Aucun agent dans ce filtre.' : 'No agent in this filter.'}</p> : (
+                <div className="overflow-x-auto"><table className="w-full text-sm">
+                  <thead><tr className="bg-ink-50/60"><th className="th text-start">{fr ? 'Agent' : 'Agent'}</th><th className="th text-start">{fr ? 'État' : 'State'}</th><th className="th text-end">{fr ? 'Appels' : 'Calls'}</th><th className="th text-end">{fr ? 'Aboutis' : 'Connected'}</th><th className="th text-end">{fr ? 'Temps de parole' : 'Talk time'}</th><th className="th text-end">FTD</th><th className="th text-end">{fr ? 'Dépôts attribués' : 'Attributed deposits'}</th></tr></thead>
+                  <tbody>{rows.map((r) => {
+                    const st = AGENT_STATUS[String(r.st?.status || 'offline')];
+                    return (
+                      <tr key={r.p.id} className="border-t border-ink-50">
+                        <td className="px-3 py-2 font-semibold text-ink-800">{personName(r.p)}</td>
+                        <td className="px-3 py-2"><span className="inline-flex items-center gap-1.5 text-xs"><span className={`h-2 w-2 rounded-full ${st.dot}`} />{tr(st, fr)}{r.st?.updated_at ? <span className="text-ink-400"> · {ago(String(r.st.updated_at), fr)}</span> : null}</span></td>
+                        <td className="px-3 py-2 text-end tabular">{r.calls}</td>
+                        <td className="px-3 py-2 text-end tabular">{r.answered}{r.calls ? <span className="text-ink-400"> · {Math.round((r.answered / r.calls) * 100)} %</span> : null}</td>
+                        <td className="px-3 py-2 text-end tabular">{r.talk ? `${Math.floor(r.talk / 60)} min` : '—'}</td>
+                        <td className="px-3 py-2 text-end tabular">{r.ftd}</td>
+                        <td className="px-3 py-2 text-end font-semibold tabular">{money(r.deposits, mainCur, language)}</td>
+                      </tr>
+                    );
+                  })}</tbody>
+                </table></div>
+              )}
+            </section>
+            {campaigns.length > 0 && (
+              <section className="card overflow-hidden">
+                <div className="card-header"><h2 className="card-title">{fr ? 'Campagnes' : 'Campaigns'}</h2></div>
+                <ul className="divide-y divide-ink-100">{campaigns.map(([k, v]) => (
+                  <li key={k} className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 text-sm"><span className="font-semibold text-ink-800">{k}</span><span className="tabular text-ink-600">{v.n} {fr ? 'dépôts' : 'deposits'} · {v.ftd} FTD · {money(v.sum, mainCur, language)}</span></li>
+                ))}</ul>
+              </section>
+            )}
+            <p className="flex items-start gap-2 text-xs text-ink-500"><Users size={14} className="mt-0.5 flex-none" />{fr ? 'Appels : ceux passés depuis Atlas et ceux remontés par Aircall, Ringover ou votre dialer via le flux d’événements. ' : 'Calls: those placed from Atlas and those reported by Aircall, Ringover or your dialer through the event feed. '}<Link to="/app/telephony" className="font-semibold text-primary-700 hover:underline">{fr ? 'Dialers & SIP' : 'Dialers & SIP'}</Link></p>
+          </>
+        )}
+      </div>
+    </BrokerageGate>
+  );
+}
+

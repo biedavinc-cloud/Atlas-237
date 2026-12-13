@@ -54,6 +54,47 @@ function Toggle({ checked, onChange, label, disabled }: { checked: boolean; onCh
   );
 }
 
+
+/** Company vs brokerage (migration 060): turns the brokerage suite on and installs its 10 role templates. */
+function BusinessTypeCard({ canEdit }: { canEdit: boolean }) {
+  const { language, organization, refreshOrg } = useAuth();
+  const fr = language === 'fr';
+  const current = organization?.business_type === 'brokerage' ? 'brokerage' : 'company';
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  async function choose(type: 'company' | 'brokerage') {
+    if (type === current) return;
+    if (type === 'company' && !confirm(fr ? 'Masquer la suite courtage ? Aucune donnée n’est supprimée : traders, comptes et opérations restent en base.' : 'Hide the brokerage suite? No data is deleted: traders, accounts and transactions stay in the database.')) return;
+    setBusy(true); setMsg(null);
+    const { error } = await supabase.rpc('set_business_type', { p_type: type });
+    await refreshOrg();
+    setBusy(false);
+    setMsg(error ? { ok: false, text: error.message } : { ok: true, text: type === 'brokerage'
+      ? (fr ? 'Mode courtage activé. La section Courtage est dans le menu, et 10 rôles courtage ont été ajoutés dans Permissions (modifiables).' : 'Brokerage mode on. The Brokerage section is in the menu, and 10 brokerage roles were added in Permissions (editable).')
+      : (fr ? 'Mode entreprise. La section Courtage est masquée.' : 'Company mode. The Brokerage section is hidden.') });
+  }
+  const opts = [
+    { id: 'company' as const, t: fr ? 'Entreprise' : 'Company', d: fr ? 'CRM, ventes, facturation, support.' : 'CRM, sales, invoicing, support.' },
+    { id: 'brokerage' as const, t: fr ? 'Courtier (forex, CFD, crypto)' : 'Brokerage (forex, CFD, crypto)', d: fr ? 'Ajoute traders, comptes de trading, dépôts et retraits, plateformes (MT4/MT5, cTrader, DXtrade, Match-Trader…), dialers, SIP, WhatsApp et centre de contact.' : 'Adds traders, trading accounts, deposits and withdrawals, platforms (MT4/MT5, cTrader, DXtrade, Match-Trader…), dialers, SIP, WhatsApp and contact center.' },
+  ];
+  return (
+    <section className="card p-5">
+      <h2 className="card-title flex items-center gap-2"><BarChart3 size={16} /> {fr ? 'Type d’activité' : 'Business type'}</h2>
+      <div className="mt-4 grid gap-2 sm:grid-cols-2">
+        {opts.map((o) => (
+          <button key={o.id} type="button" disabled={!canEdit || busy} onClick={() => choose(o.id)} aria-pressed={current === o.id}
+            className={`rounded-lg border px-4 py-3 text-start transition ${current === o.id ? 'border-primary-500 bg-primary-50' : 'border-ink-200 hover:border-ink-300'}`}>
+            <span className={`block text-sm ${current === o.id ? 'font-semibold text-primary-800' : 'font-medium text-ink-800'}`}>{o.t}</span>
+            <span className="mt-0.5 block text-xs text-ink-500">{o.d}</span>
+          </button>
+        ))}
+      </div>
+      {busy && <p className="mt-2 flex items-center gap-2 text-sm text-ink-500"><Loader2 size={14} className="animate-spin" /> {fr ? 'Application…' : 'Applying…'}</p>}
+      {msg && <p className={`mt-3 text-sm ${msg.ok ? 'text-success-700' : 'text-error-600'}`}>{msg.text}</p>}
+    </section>
+  );
+}
+
 /* ═════════════════ Workspace settings (Pro & Enterprise) ═════════════════ */
 
 export function WorkspaceSettingsPage() {
@@ -122,6 +163,8 @@ export function WorkspaceSettingsPage() {
         actions={canEdit ? <button onClick={save} disabled={saving} className="btn-primary btn-sm">{saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />} {fr ? 'Enregistrer' : 'Save'}</button> : undefined} />
       {!canEdit && <p className="rounded-lg bg-ink-50 px-4 py-3 text-sm text-ink-600">{fr ? 'Seuls le propriétaire et les administrateurs peuvent modifier ces réglages.' : 'Only the owner and admins can change these settings.'}</p>}
       {msg && <p className={`flex items-center gap-2 rounded-lg px-4 py-3 text-sm ${msg.ok ? 'bg-success-50 text-success-700' : 'bg-error-50 text-error-700'}`}>{msg.ok ? <CheckCircle2 size={15} /> : <AlertCircle size={15} />}{msg.text}</p>}
+
+      <BusinessTypeCard canEdit={canEdit} />
 
       <section className="card p-5">
         <h2 className="card-title flex items-center gap-2"><Briefcase size={16} /> {fr ? 'Votre secteur' : 'Your industry'}</h2>

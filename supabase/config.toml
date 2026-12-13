@@ -46,3 +46,8 @@ verify_jwt = false
 # Public "Contact sales" form: no account needed (honeypot + per-IP limit).
 [functions.sales-inquiry]
 verify_jwt = false
+
+# pg_cron calls { action: "sync_due" } with the Vault cron secret (no JWT);
+# every other action checks the caller's session itself (auth.getUser).
+[functions.trading-connector]
+verify_jwt = false

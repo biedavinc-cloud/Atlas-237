@@ -7,7 +7,7 @@
  * ("*, company:companies(id,name)"), rpc(), auth, storage and functions.
  * Writes persist in sessionStorage for the tab's lifetime.
  */
-import { buildSeed, DEMO_ORG_ID, DEMO_USER_ID, DEMO_EMAIL } from './seed';
+import { buildSeed, buildBrokerageSeed, DEMO_ORG_ID, DEMO_USER_ID, DEMO_EMAIL } from './seed';
 import { translateSeed } from './seedEn';
 import { DEMO_DB_KEY, exitDemo } from './mode';
 
@@ -295,7 +295,19 @@ const DEMO_SESSION = {
 
 const DEMO_ONLY = { message: 'Indisponible en mode démo — créez votre compte gratuit pour activer cette fonction.' };
 
-function rpc(name: string): Promise<{ data: unknown; error: null }> {
+function rpc(name: string, args?: Record<string, unknown>): Promise<{ data: unknown; error: null }> {
+  if (name === 'set_business_type') {
+    const type = args?.p_type === 'brokerage' ? 'brokerage' : 'company';
+    for (const o of tableRows('organizations')) o.business_type = type;
+    // fictional brokerage sample, added once (no platform is shown as connected)
+    if (type === 'brokerage' && !tableRows('trader_profiles').length) {
+      const extra = buildBrokerageSeed(db);
+      for (const [t, rows] of Object.entries(extra)) tableRows(t).push(...rows);
+    }
+    persist();
+    return Promise.resolve({ data: type, error: null });
+  }
+  if (name === 'seed_brokerage_roles') return Promise.resolve({ data: 0, error: null });
   const trialEnd = new Date(Date.now() + 14 * 86400000).toISOString();
   const answers: Record<string, unknown> = {
     is_super_admin: false,          // Super Admin never exists in the demo
@@ -365,7 +377,7 @@ export function createDemoClient() {
   patchFetch();
   return {
     from: (table: string) => new Query(table),
-    rpc: (name: string) => rpc(name),
+    rpc: (name: string, args?: Record<string, unknown>) => rpc(name, args),
     auth,
     storage,
     functions: { invoke: async () => ({ data: null, error: DEMO_ONLY }) },

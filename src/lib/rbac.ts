@@ -9,7 +9,8 @@ export type PermissionAction = 'read' | 'write' | 'delete' | 'export';
 
 export type PermissionModule =
   | 'contacts' | 'companies' | 'leads' | 'deals' | 'invoices'
-  | 'reports' | 'team' | 'settings' | 'billing' | 'super_admin';
+  | 'reports' | 'team' | 'settings' | 'billing' | 'super_admin'
+  | 'traders' | 'trading' | 'finance' | 'compliance' | 'telephony' | 'whatsapp' | 'connectors';
 
 export interface RbacRole {
   id: string;
@@ -38,6 +39,13 @@ export const MODULES: { key: PermissionModule; label: { en: string; fr: string }
   { key: 'team', label: { en: 'Team', fr: 'Équipe' } },
   { key: 'settings', label: { en: 'Settings', fr: 'Paramètres' } },
   { key: 'billing', label: { en: 'Billing', fr: 'Facturation' } },
+  { key: 'traders', label: { en: 'Traders', fr: 'Traders' } },
+  { key: 'trading', label: { en: 'Trading accounts & transactions', fr: 'Comptes & opérations de trading' } },
+  { key: 'finance', label: { en: 'Finance reports', fr: 'Rapports financiers' } },
+  { key: 'compliance', label: { en: 'Compliance & KYC', fr: 'Conformité & KYC' } },
+  { key: 'telephony', label: { en: 'Dialers & SIP', fr: 'Dialers & SIP' } },
+  { key: 'whatsapp', label: { en: 'WhatsApp', fr: 'WhatsApp' } },
+  { key: 'connectors', label: { en: 'Platform connectors', fr: 'Connecteurs de plateformes' } },
   { key: 'super_admin', label: { en: 'Super Admin', fr: 'Super Admin' } },
 ];
 

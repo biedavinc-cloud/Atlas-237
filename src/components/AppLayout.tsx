@@ -7,7 +7,7 @@ import {
 import { useAuth } from '@/context/AuthContext';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import { t, type Language } from '@/lib/i18n';
-import { NAV_SECTIONS, SUPER_ADMIN_ITEMS, type NavItem } from '@/lib/navigation';
+import { visibleSections, SUPER_ADMIN_ITEMS, type NavItem } from '@/lib/navigation';
 import { CommandPalette } from '@/components/CommandPalette';
 import { InstallAppButton } from '@/components/PwaPrompts';
 import { DemoBanner } from '@/components/DemoBanner';
@@ -182,7 +182,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
         {/* Nav */}
         <nav className="flex-1 overflow-y-auto scrollbar-thin scrollbar-dark px-3 pb-4 pt-1">
-          {NAV_SECTIONS.map((section) => {
+          {visibleSections(organization?.business_type === 'brokerage').map((section) => {
             const isClosed = showLabels && section.titleKey && closedSections.includes(section.id);
             return (
               <div key={section.id} className={section.titleKey ? '' : 'mt-3 space-y-0.5'}>

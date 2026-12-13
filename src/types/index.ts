@@ -22,6 +22,8 @@ export interface Organization {
   ai_provider: string;
   sso_config: Record<string, unknown> | null;
   sso_enabled: boolean;
+  /** 'company' (default) or 'brokerage' (migration 060). */
+  business_type?: 'company' | 'brokerage';
   created_at: string;
   updated_at: string;
 }

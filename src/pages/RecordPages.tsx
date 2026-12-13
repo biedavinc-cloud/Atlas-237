@@ -164,7 +164,7 @@ const ACTIVITY_TYPES = [
 ] as const;
 
 /** Activity timeline + composer bound to one record (contact_id, deal_id…). */
-function Timeline({ fk, id }: { fk: 'contact_id' | 'company_id' | 'deal_id' | 'lead_id'; id: string }) {
+export function Timeline({ fk, id }: { fk: 'contact_id' | 'company_id' | 'deal_id' | 'lead_id'; id: string }) {
   const { language, profile } = useAuth();
   const fr = language === 'fr';
   const { rows, reload } = useRelated('activities', fk, id);
@@ -253,7 +253,7 @@ function Timeline({ fk, id }: { fk: 'contact_id' | 'company_id' | 'deal_id' | 'l
 }
 
 /** Tasks linked through tasks.related_type/related_id. */
-function TasksCard({ relatedType, id }: { relatedType: string; id: string }) {
+export function TasksCard({ relatedType, id }: { relatedType: string; id: string }) {
   const { language, profile } = useAuth();
   const fr = language === 'fr';
   const { rows, reload } = useRelated('tasks', 'related_id', id, '*', { col: 'related_type', val: relatedType });

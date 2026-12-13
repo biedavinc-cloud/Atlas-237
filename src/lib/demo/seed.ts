@@ -401,3 +401,57 @@ export function buildSeed(): Record<string, Row[]> {
     super_admins: [], platform_staff: [], platform_audit_log: [], platform_revenue: [], platform_expenses: [], sales_codes: [], employee_kpis: [],
   };
 }
+
+/* Brokerage sample (demo only, fictional): created when the demo switches to
+ * "brokerage" in Workspace. Trader profiles on existing demo contacts, MT5
+ * accounts, deposits/withdrawals with real statuses, positions. No trading
+ * connection is seeded: the demo never pretends a platform is connected. */
+export function buildBrokerageSeed(db: Record<string, Row[]>): Record<string, Row[]> {
+  const org = DEMO_ORG_ID;
+  const contacts = (db.contacts || []).slice(0, 10);
+  const agents = (db.profiles || []).map((p) => p.id as string);
+  const rnd = (i: number, m: number) => ((i * 9301 + 49297) % 233280) / 233280 * m;
+  const trader_profiles: Row[] = [];
+  const trading_accounts: Row[] = [];
+  const trading_transactions: Row[] = [];
+  const trading_positions: Row[] = [];
+  const symbols = ['EURUSD', 'XAUUSD', 'GBPUSD', 'US30', 'BTCUSD', 'USDJPY'];
+  contacts.forEach((c, i) => {
+    const cid = c.id as string;
+    const hasFtd = i < 7;
+    const login = String(700120 + i);
+    const accId = `dd${String(i).padStart(6, '0')}-0000-4000-8000-${String(i).padStart(12, '0')}`;
+    const deps: Row[] = [];
+    if (hasFtd) {
+      const n = 1 + (i % 4);
+      for (let k = 0; k < n; k++) {
+        const amt = Math.round(250 + rnd(i * 7 + k, 2750));
+        deps.push({ id: `de${String(i * 10 + k).padStart(6, '0')}-0000-4000-8000-${String(i * 10 + k).padStart(12, '0')}`, org_id: org, contact_id: cid, trading_account_id: accId, platform: 'mt5', login, kind: 'deposit', status: k === n - 1 && i === 2 ? 'pending' : 'completed', amount: amt, currency: 'USD', method: k % 2 ? 'card' : 'bank_transfer', external_id: `demo-dep-${i}-${k}`, is_ftd: k === 0, agent_id: k === 0 ? agents[1 + (i % 3)] : agents[2 + (i % 2)], campaign: i % 2 ? 'Webinar Or' : 'Meta Ads FR', requested_at: iso(-60 + i * 4 + k * 9), processed_at: k === n - 1 && i === 2 ? null : iso(-60 + i * 4 + k * 9, 12), created_at: iso(-60 + i * 4 + k * 9), updated_at: iso(-60 + i * 4 + k * 9), raw: {} });
+      }
+      if (i % 3 === 0) deps.push({ id: `dw${String(i).padStart(6, '0')}-0000-4000-8000-${String(i).padStart(12, '0')}`, org_id: org, contact_id: cid, trading_account_id: accId, platform: 'mt5', login, kind: 'withdrawal', status: i === 3 ? 'pending' : 'completed', amount: 150 + i * 20, currency: 'USD', method: 'bank_transfer', external_id: `demo-wd-${i}`, is_ftd: false, agent_id: null, campaign: null, requested_at: iso(-3 - i), processed_at: i === 3 ? null : iso(-2 - i), created_at: iso(-3 - i), updated_at: iso(-3 - i), raw: {} });
+    }
+    trading_transactions.push(...deps);
+    const done = deps.filter((d) => d.status === 'completed');
+    const dep = done.filter((d) => d.kind === 'deposit').reduce((n, d) => n + Number(d.amount), 0);
+    const wd = done.filter((d) => d.kind === 'withdrawal').reduce((n, d) => n + Number(d.amount), 0);
+    const pend = deps.filter((d) => d.kind === 'withdrawal' && d.status === 'pending').reduce((n, d) => n + Number(d.amount), 0);
+    const ftd = deps.find((d) => d.is_ftd);
+    const balance = Math.round((dep - wd) * (0.7 + rnd(i, 0.5)) * 100) / 100;
+    trading_accounts.push({ id: accId, org_id: org, connection_id: null, contact_id: cid, platform: 'mt5', login, account_type: 'live', group_name: 'real\\standard', currency: 'USD', leverage: 100, status: 'active', balance, equity: Math.round(balance * (0.95 + rnd(i + 3, 0.1)) * 100) / 100, credit: 0, margin: Math.round(balance * 0.12), free_margin: Math.round(balance * 0.83), margin_level: hasFtd ? Math.round(300 + rnd(i, 900)) : null, floating_pnl: Math.round((rnd(i + 5, 200) - 100) * 100) / 100, open_positions: hasFtd ? 1 + (i % 3) : 0, opened_at: iso(-70 + i * 4), last_synced_at: iso(0, 9), source: 'webhook', raw: {}, created_at: iso(-70 + i * 4), updated_at: iso(0, 9) });
+    if (hasFtd) {
+      for (let k = 0; k < 1 + (i % 3); k++) trading_positions.push({ id: `dp${String(i * 10 + k).padStart(6, '0')}-0000-4000-8000-${String(i * 10 + k).padStart(12, '0')}`, org_id: org, contact_id: cid, trading_account_id: accId, platform: 'mt5', login, external_id: `demo-pos-${i}-${k}`, symbol: symbols[(i + k) % symbols.length], side: k % 2 ? 'sell' : 'buy', volume: 0.1 * (1 + k), open_price: 1.08 + rnd(i + k, 0.02), stop_loss: null, take_profit: null, opened_at: iso(-1 - k), profit: Math.round((rnd(i * 3 + k, 300) - 120) * 100) / 100, swap: -0.4, commission: -1.2, status: 'open', raw: {}, created_at: iso(-1 - k), updated_at: iso(0) });
+      for (let k = 0; k < 4; k++) trading_positions.push({ id: `dc${String(i * 10 + k).padStart(6, '0')}-0000-4000-8000-${String(i * 10 + k).padStart(12, '0')}`, org_id: org, contact_id: cid, trading_account_id: accId, platform: 'mt5', login, external_id: `demo-closed-${i}-${k}`, symbol: symbols[(i + k + 2) % symbols.length], side: k % 2 ? 'buy' : 'sell', volume: 0.2, open_price: 1.07, close_price: 1.071 + rnd(k + i, 0.004), opened_at: iso(-20 + k * 3), closed_at: iso(-19 + k * 3), profit: Math.round((rnd(i * 5 + k, 400) - 180) * 100) / 100, swap: 0, commission: -1.2, status: 'closed', raw: {}, created_at: iso(-20 + k * 3), updated_at: iso(-19 + k * 3) });
+    }
+    trader_profiles.push({
+      contact_id: cid, org_id: org, lifecycle_status: hasFtd ? (i === 5 ? 'inactive' : 'active') : 'registered', kyc_status: i < 5 ? 'approved' : i < 8 ? 'pending' : 'not_started',
+      risk_level: i % 4 === 0 ? 'medium' : 'low', sales_agent_id: agents[1 + (i % 3)], retention_agent_id: hasFtd ? agents[2 + (i % 2)] : null, team_id: null,
+      campaign: i % 2 ? 'Webinar Or' : 'Meta Ads FR', affiliate: null, ftd_at: ftd ? ftd.processed_at : null, ftd_amount: ftd ? ftd.amount : null, ftd_agent_id: ftd ? ftd.agent_id : null,
+      deposits_count: done.filter((d) => d.kind === 'deposit').length, total_deposits: dep, total_withdrawals: wd, pending_withdrawals: pend, net_deposits: dep - wd, currency: 'USD',
+      last_deposit_at: done.filter((d) => d.kind === 'deposit').map((d) => d.processed_at as string).sort().pop() || null, last_withdrawal_at: null,
+      last_trade_at: hasFtd ? iso(-(i % 6) * (i === 5 ? 8 : 1)) : null, online_status: i % 3 === 1 ? 'online' : 'offline', last_seen_at: iso(-(i % 4), 8 + i), last_login_at: iso(-(i % 4), 8 + i), presence_source: 'mt5',
+      created_at: iso(-70 + i * 4), updated_at: iso(0),
+    });
+  });
+  const agent_status = agents.slice(0, 4).map((u, i) => ({ user_id: u, org_id: org, status: ['available', 'on_call', 'break', 'available'][i], source: 'crm', updated_at: iso(0, 9 + i) }));
+  return { trader_profiles, trading_accounts, trading_transactions, trading_positions, agent_status };
+}

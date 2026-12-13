@@ -4,7 +4,7 @@ import { Search, CornerDownLeft, Sparkles, Plus } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import { t } from '@/lib/i18n';
 import { IS_DEMO } from '@/lib/demo/mode';
-import { NAV_SECTIONS, QUICK_CREATE, SUPER_ADMIN_ITEMS, normalize, type NavItem } from '@/lib/navigation';
+import { visibleSections, QUICK_CREATE, SUPER_ADMIN_ITEMS, normalize, type NavItem } from '@/lib/navigation';
 
 interface Entry {
   id: string;
@@ -21,7 +21,8 @@ interface Entry {
  * exactly what the sidebar does.
  */
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { language, isSuperAdmin } = useAuth();
+  const { language, isSuperAdmin, organization } = useAuth();
+  const isBrokerage = organization?.business_type === 'brokerage';
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -31,7 +32,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const entries = useMemo<Entry[]>(() => {
     const pages = t('shell.pages', language);
     const out: Entry[] = [];
-    for (const section of NAV_SECTIONS) {
+    for (const section of visibleSections(isBrokerage)) {
       const sectionLabel = section.titleKey ? t(section.titleKey, language) : pages;
       for (const item of section.items) {
         const label = t(item.labelKey, language);
@@ -57,7 +58,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       }
     }
     return out;
-  }, [language, isSuperAdmin]);
+  }, [language, isSuperAdmin, isBrokerage]);
 
   const results = useMemo(() => {
     const q = normalize(query);

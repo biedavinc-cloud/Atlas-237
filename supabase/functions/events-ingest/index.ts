@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import { hmacHex, safeEqual, sha256Hex } from "../_shared/sign.ts";
+import { type Ctx as TradeCtx, normStatus, upsertAccount, upsertTransaction, upsertPosition, setPresence, num as tnum, str as tstr, isoOrNull } from "../_shared/trading_store.ts";
 
 // Live customer events from any outside platform (trading back office,
 // Zanldo or any shop, Aircall / Ringover call logs, a custom app), plus the
@@ -262,6 +263,60 @@ async function updateTradingSummary(db: SupabaseClient, org: string, contactId: 
   return ftd;
 }
 
+
+/* ─────────────── Brokerage tables (migration 060) ───────────────
+ * Every trading event is also written to trading_accounts / trading_transactions /
+ * trading_positions / trader_profiles (idempotent on platform + external id).
+ * Status: `data.status` when sent (pending, processing, approved, completed,
+ * rejected, cancelled…); MT/cTrader deal records are balance operations already
+ * booked on the server → completed. `deposit_request` / `withdrawal_request`
+ * are always pending. login/logout/online/offline update presence only. */
+const TRADE_PLATFORMS = ["mt4", "mt5", "ctrader", "dxtrade", "matchtrader", "tradingview", "custom"];
+async function writeTrading(db: SupabaseClient, org: string, platformHint: string, connectionId: string | null, e: Ev, autoCreate: boolean) {
+  const d = (e.data || {}) as Row;
+  let platform = String(platformHint || d.platform || "custom").toLowerCase();
+  if (platform === "mt") platform = "mt5";
+  if (!TRADE_PLATFORMS.includes(platform)) platform = "custom";
+  const ctx: TradeCtx = { db, org, platform, connectionId, autoCreate };
+  const login = tstr(d.login) || tstr(e.customer?.external_id);
+  const at = e.occurred_at && !Number.isNaN(Date.parse(e.occurred_at)) ? new Date(e.occurred_at).toISOString() : new Date().toISOString();
+  const type = e.type.toLowerCase();
+  try {
+    if (["deposit", "withdrawal", "credit", "bonus", "deposit_request", "withdrawal_request"].includes(type)) {
+      if (!e.id || e.amount === undefined || !Number.isFinite(e.amount)) return;
+      const kind = type.startsWith("deposit") ? "deposit" : type.startsWith("withdrawal") ? "withdrawal" : (type as "credit" | "bonus");
+      const status = type.endsWith("_request") ? "pending" : normStatus(d.status, "completed");
+      await upsertTransaction(ctx, {
+        external_id: e.id, login, kind, status, amount: Math.abs(Number(e.amount)), currency: e.currency || tstr(d.currency),
+        method: tstr(d.method), requested_at: isoOrNull(d.requested_at) || at, processed_at: ["completed", "approved"].includes(status) ? (isoOrNull(d.processed_at) || at) : null,
+        comment: tstr(d.comment), email: e.customer?.email || null, raw: d,
+      });
+    } else if (type === "trade_opened" || type === "trade_closed") {
+      const pid = tstr(d.position_id) || tstr(d.position) || e.id;
+      if (!pid) return;
+      const side = String(d.side || "").toLowerCase().startsWith("s") ? "sell" : String(d.side || "").toLowerCase().startsWith("b") ? "buy" : null;
+      await upsertPosition(ctx, {
+        external_id: pid, login, symbol: tstr(d.symbol), side, volume: tnum(d.lots ?? d.volume), status: type === "trade_closed" ? "closed" : "open",
+        ...(type === "trade_closed" ? { close_price: tnum(d.price ?? d.close_price), closed_at: at, profit: tnum(d.profit) } : { open_price: tnum(d.price ?? d.open_price), opened_at: at }),
+        raw: d,
+      });
+    } else if (type === "account_opened" || type === "account_updated") {
+      if (!login) return;
+      await upsertAccount(ctx, {
+        login, group_name: tstr(d.group), leverage: tnum(d.leverage), currency: tstr(d.currency) || e.currency || null,
+        balance: tnum(d.balance), equity: tnum(d.equity), credit: tnum(d.credit), margin: tnum(d.margin), free_margin: tnum(d.free_margin),
+        margin_level: tnum(d.margin_level), account_type: String(d.account_type || "").toLowerCase() === "demo" ? "demo" : undefined,
+        opened_at: type === "account_opened" ? at : null, email: e.customer?.email || null, phone: e.customer?.phone || null,
+        first_name: e.customer?.first_name || null, last_name: e.customer?.last_name || null, source: "webhook", raw: d,
+      });
+    } else if (["login", "logout", "online", "offline"].includes(type)) {
+      await setPresence(ctx, { login, email: e.customer?.email || null }, type === "login" || type === "online", at);
+    }
+  } catch (err) {
+    console.error("trading write", (err as Error).message);
+  }
+}
+
 async function findContact(db: SupabaseClient, org: string, c: Customer | undefined, autoCreate: boolean, tag: string, sourceKind = ""): Promise<string | null> {
   if (!c) return null;
   const ext = c.external_id?.trim();
@@ -340,6 +395,13 @@ Deno.serve(async (req) => {
 
   const org = source.org_id as string;
   let stored = 0;
+  type TradeConn = { id: string; platform: string };
+  let tradeConn: TradeConn | null = null;
+  if (source.kind === "trading") {
+    const { data: tc } = await db.from("trading_connections").select("id, platform").eq("org_id", org).eq("event_source_id", source.id).maybeSingle();
+    tradeConn = (tc as TradeConn | null) ?? null;
+  }
+  const platformHint = tradeConn?.platform || url.searchParams.get("platform") || "";
   const agentCache = new Map<string, string | null>();
   for (const e of events) {
     if (!e.type || e.type.length > 60) continue;
@@ -352,6 +414,7 @@ Deno.serve(async (req) => {
       payload: { ...(e.data || {}), ...(e.call ? { call: e.call } : {}), customer_external_id: e.customer?.external_id ?? null },
       occurred_at: e.occurred_at && !Number.isNaN(Date.parse(e.occurred_at)) ? new Date(e.occurred_at).toISOString() : new Date().toISOString(),
     });
+    if (source.kind === "trading") await writeTrading(db, org, platformHint, tradeConn?.id ?? null, e, source.auto_create_contacts);
     if (error) { if (error.code === "23505") continue; return json({ ok: false, error: error.message, stored }, 400); }
     stored++;
     if (source.kind === "zanldo" && e.type.startsWith("order_")) await upsertZanldoOrder(db, org, e, contactId);

@@ -3,6 +3,7 @@ import { MessageCircle, Loader2, Send, CheckCircle2, AlertCircle } from 'lucide-
 import { Modal } from '@/components/Modal';
 import { useConnectedProviders, callIntegrationAction } from '@/lib/integrations';
 import { useAuth } from '@/context/AuthContext';
+import { logActivity } from '@/lib/activityLog';
 
 interface QuickMessageButtonProps {
   /** Recipient's phone number (E.164-ish, digits with optional +). Falls back to whatsapp field if phone is empty. */
@@ -47,7 +48,14 @@ export function QuickMessageButton({ phone, name, record }: QuickMessageButtonPr
     const res = await callIntegrationAction(action, params);
     setResult(res);
     setSending(false);
-    if (res.ok) setMessage('');
+    if (res.ok) {
+      // the message appears on the record's timeline (and the trader's WhatsApp tab)
+      if (record) {
+        await logActivity({ fk: record.table === 'contacts' ? 'contact_id' : 'lead_id', id: record.id }, channel === 'whatsapp' ? 'whatsapp' : 'sms',
+          `${channel === 'whatsapp' ? 'WhatsApp' : 'SMS'} ${lang === 'fr' ? 'envoyé' : 'sent'}`, message.trim(), { channel }).catch(() => undefined);
+      }
+      setMessage('');
+    }
   }
 
   return (

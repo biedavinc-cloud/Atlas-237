@@ -18,6 +18,13 @@ import type { Language } from '@/lib/i18n';
 const ContactSalesPage = lazy(() => import('@/pages/ContactSalesPage').then(m => ({ default: m.ContactSalesPage })));
 const SalesInquiriesPage = lazy(() => import('@/pages/SalesInquiriesPage').then(m => ({ default: m.SalesInquiriesPage })));
 const PlatformKeysPage = lazy(() => import('@/pages/PlatformKeysPage').then(m => ({ default: m.PlatformKeysPage })));
+const BrokerageOverviewPage = lazy(() => import('@/pages/BrokeragePages').then(m => ({ default: m.BrokerageOverviewPage })));
+const TradersPage = lazy(() => import('@/pages/BrokeragePages').then(m => ({ default: m.TradersPage })));
+const TraderProfilePage = lazy(() => import('@/pages/BrokeragePages').then(m => ({ default: m.TraderProfilePage })));
+const TradingPlatformsPage = lazy(() => import('@/pages/ConnectorPages').then(m => ({ default: m.TradingPlatformsPage })));
+const TelephonyPage = lazy(() => import('@/pages/ConnectorPages').then(m => ({ default: m.TelephonyPage })));
+const WhatsAppNumbersPage = lazy(() => import('@/pages/ConnectorPages').then(m => ({ default: m.WhatsAppNumbersPage })));
+const ContactCenterPage = lazy(() => import('@/pages/ConnectorPages').then(m => ({ default: m.ContactCenterPage })));
 const DashboardPage = lazy(() => import('@/pages/DashboardPage').then(m => ({ default: m.DashboardPage })));
 const AskAtlasPage = lazy(() => import('@/pages/SystemPages').then(m => ({ default: m.AskAtlasPage })));
 const NotificationsPage = lazy(() => import('@/pages/SystemPages').then(m => ({ default: m.NotificationsPage })));
@@ -112,6 +119,13 @@ function ProtectedRoutes() {
         <Route path="tasks" element={<TasksPage />} />
         <Route path="workspace" element={<WorkspaceSettingsPage />} />
         <Route path="live" element={<LiveActivityPage />} />
+        <Route path="brokerage" element={<BrokerageOverviewPage />} />
+        <Route path="traders" element={<TradersPage />} />
+        <Route path="traders/:id" element={<TraderProfilePage />} />
+        <Route path="trading-platforms" element={<TradingPlatformsPage />} />
+        <Route path="telephony" element={<TelephonyPage />} />
+        <Route path="whatsapp-numbers" element={<WhatsAppNumbersPage />} />
+        <Route path="contact-center" element={<ContactCenterPage />} />
         <Route path="distribution" element={<DistributionPage />} />
         <Route path="performance" element={<PerformancePage />} />
         <Route path="reviews" element={<ReviewsPage />} />
