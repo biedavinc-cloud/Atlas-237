@@ -135,7 +135,7 @@ and individual pages. Tables expected: contacts, companies, leads, deals, pipeli
 activities, products, quotes, orders, invoices, payments, campaigns, tickets, ai_agents,
 ai_tasks, approvals, workflows, ai_memory, knowledge_documents, integrations, api_keys,
 webhooks, notifications, audit_logs, profiles, organizations. SQL migrations are at
-`supabase/migrations/` (latest: `20261205125145_059_enterprise_sales_shopify_whitelabel.sql`).
+`supabase/migrations/` (latest: `20261213150000_063_revoke_trigger_fn.sql`).
 - Whenever you add or edit a `ListPage` `formFields` array, or a direct
   `supabase.from(table).insert({...})` / `.update({...})` call anywhere else,
   double-check every key against the table's real columns in
@@ -1452,3 +1452,67 @@ or inline `lang === 'fr' ? '...' : '...'` ternaries. Key files verified:
   that commit and nothing is fetched at runtime. Push first, then deploy with
   the new SHA (never a branch name). `sales-inquiry` was deployed with its
   files inline. A CLI deploy (`supabase functions deploy`) replaces either.
+
+## Brokerage suite (060–063, Dec 2026)
+- `organizations.business_type` ('company' | 'brokerage'), changed only by
+  `set_business_type()` (owner/admin, Workspace → "Type d’activité"); it also
+  runs `seed_brokerage_roles()` (10 editable RBAC roles: Brokerage Owner …
+  Read-only Auditor; Super Administrator stays the platform role). The
+  "Courtage" nav section (`brokerageOnly` in navigation.ts, `visibleSections()`)
+  and every brokerage page (`BrokerageGate`) need it, plus `liveEvents` (Pro+).
+- Tables: `trader_profiles` (one per contact; KYC, agents, campaign, presence,
+  FTD and totals), `trading_accounts`, `trading_transactions`,
+  `trading_positions`, `trading_connections`, `connector_sync_runs`,
+  `telephony_connections`, `whatsapp_numbers`, `agent_status`, `table_views`,
+  `connector_secrets` (RLS on, no policy, no grant: service role only).
+  Trading rows are written ONLY by edge functions (no insert/update policy);
+  reads follow the contact's visibility (portfolio rules) like activities.
+  `guard_trader_profile` keeps totals/presence server-owned, lets only
+  owner/admin/manager reassign agents and only owner/admin/manager/qc change KYC.
+- Totals are SQL: trigger on trading_transactions → `recompute_trader_totals()`.
+  FTD = first deposit in status approved/completed (by processed date); pending
+  / processing never count; replays update the same row (unique org+platform+
+  external_id). Each transaction stores the agent assigned when it arrived
+  (sales before FTD, retention after) — attribution is never recomputed.
+- `trading-connector` (verify_jwt=false: it checks the session itself; pg_cron
+  job `trading-sync` calls `{action:"sync_due"}` every 10 min with the Vault
+  cron secret). Adapters in `_shared/trading_adapters.ts`, writes in
+  `_shared/trading_store.ts` (shared with events-ingest):
+  Match-Trader Broker API (offers, trading-accounts, trading-account
+  financeInfo, ledgers, open/closed positions, POST /v1/accounts — some
+  response fields are not shown in the public docs, so they are read
+  defensively and the raw payload is kept), cTrader WebServices (token,
+  traders, open/closed positions CSV, POST traders; no balance-history list →
+  deposits via events), MT5 Web API (challenge auth on ONE keep-alive TLS
+  socket via Deno.connectTls; user/account/position/deal batches; balance
+  deals = completed deposits/withdrawals; user/add). MT4, DXtrade,
+  TradingView, custom: signed event feed only. Account creation: random
+  password never stored/shown; success only when the platform returns a login.
+  Not verified against a live broker server yet (needs a real broker's
+  credentials): MT5 servers with self-signed certificates will refuse TLS.
+- `events-ingest`: when the source kind is `trading`, every event is also
+  written to the trading tables (`writeTrading`): deposit/withdrawal (+
+  `data.status`), `*_request` (always pending), credit, bonus,
+  trade_opened/closed, account_opened/updated, login/logout (presence).
+  Verified end to end live (pending ≠ executed, FTD, replay, isolation).
+- `telephony-connector` (owner/admin): 20 dialers + 20 SIP carriers. A
+  provider is "connected" only after a real authenticated 200 (VICIdial /
+  GoAutoDial non-agent API, CloudTalk, JustCall, Aircall, Dialpad, Twilio,
+  Telnyx, Plivo, DIDWW, Bandwidth); enterprise/OAuth ones are
+  `api_access_required`, no public API → `development_required`, SIP trunks →
+  `configured` (an edge function cannot speak SIP). Routing priority,
+  countries, cost per minute. WhatsApp Cloud API numbers (`wa_*`): verified
+  with Graph v26.0 `/{phone_number_id}`.
+- UI: `src/pages/BrokeragePages.tsx` (overview per currency — never adds
+  currencies together —, traders grid, 18-tab trader profile incl. KYC
+  documents in the private `kyc-documents` bucket `<org>/<contact>/file`),
+  `src/pages/ConnectorPages.tsx` (platforms + sync history, dialers & SIP,
+  WhatsApp numbers, contact center), `src/components/DataGrid.tsx`
+  (show/hide, drag reorder, resize, pin, sort, filters, saved views
+  personal/team/org with default, CSV of visible columns),
+  `src/lib/brokerage.ts` (catalogs and labels). Demo: switching to brokerage
+  seeds a fictional sample (`buildBrokerageSeed`), no connection shown.
+- Not built yet: WhatsApp inbound inbox (webhook + conversations, 24 h window
+  enforcement), click-to-call through dialers/SIP, dialer webhooks for agent
+  states and dispositions, automation triggers on FTD / inactivity / missed
+  call, extra custom-field types (currency, multi-select, URL…).
