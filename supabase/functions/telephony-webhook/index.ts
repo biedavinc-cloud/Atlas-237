@@ -84,7 +84,9 @@ function voiso(b: Row): Ev[] {
   const phase: CallEv["phase"] = m[2] === "answered" ? "answered" : inbound && !answered ? "missed" : "ended";
   return [{
     kind: "call", phase, id: String(d.id || ""), direction: inbound ? "inbound" : "outbound",
-    number: s(inbound ? d.calling_number : d.called_number), duration: talk ?? (m[2] === "answered" ? null : n(dur.total)),
+    // talk time only: "total" includes ringing, so without talk_time use total − dialing_time; a missed call lasted 0 s
+    number: s(inbound ? d.calling_number : d.called_number),
+    duration: phase === "missed" ? 0 : talk ?? (m[2] === "answered" ? null : (n(dur.total) !== null && n(dur.dialing_time) !== null ? Math.max(0, n(dur.total)! - n(dur.dialing_time)!) : null)),
     recording_url: s(d.recording_url ?? d.recording), provider_disposition: disposition,
     wrap_up: s(wrap.description ?? wrap.code), notes: s(d.notes), campaign: s(campaign.name),
     agent: { email: s(agent.email), extension: s(agent.extension), name: s(agent.name) }, at,
