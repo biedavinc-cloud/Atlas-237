@@ -5,6 +5,7 @@ import App from './App.tsx';
 import { ErrorFallback } from './components/ErrorFallback';
 import './index.css';
 import { registerServiceWorker } from './lib/pwa';
+import { loadDemoClient } from './lib/supabase';
 
 // Only report errors from the real deployed site, never from local dev —
 // a dev server throwing errors while someone is actively coding isn't a
@@ -23,18 +24,21 @@ if (import.meta.env.PROD) {
 
 registerServiceWorker();
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <Sentry.ErrorBoundary fallback={<ErrorFallback />}>
-      <App />
-    </Sentry.ErrorBoundary>
-  </StrictMode>
-);
+// The demo's in-memory client is a separate chunk, loaded only in demo mode (no-op otherwise).
+loadDemoClient().catch(() => undefined).finally(() => {
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <Sentry.ErrorBoundary fallback={<ErrorFallback />}>
+        <App />
+      </Sentry.ErrorBoundary>
+    </StrictMode>
+  );
 
-// Hide the logo boot screen (index.html) once React has painted.
-requestAnimationFrame(() => {
-  const boot = document.getElementById('boot');
-  if (!boot) return;
-  boot.classList.add('done');
-  window.setTimeout(() => boot.remove(), 300);
+  // Hide the logo boot screen (index.html) once React has painted.
+  requestAnimationFrame(() => {
+    const boot = document.getElementById('boot');
+    if (!boot) return;
+    boot.classList.add('done');
+    window.setTimeout(() => boot.remove(), 300);
+  });
 });

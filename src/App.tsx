@@ -7,7 +7,8 @@ import { AuthPage } from '@/pages/AuthPage';
 import { OAuthCallbackPage } from '@/pages/OAuthCallbackPage';
 import { SetPasswordPage } from '@/pages/SetPasswordPage';
 import { LandingPage } from '@/pages/LandingPage';
-import { LegalPage, type LegalPage as LegalPageKey } from '@/pages/LegalPage';
+import type { LegalPage as LegalPageKey } from '@/pages/LegalPage';
+const LegalPage = lazy(() => import('@/pages/LegalPage').then(m => ({ default: m.LegalPage })));
 import { AppLayout } from '@/components/AppLayout';
 import { IS_DEMO, enterDemo } from '@/lib/demo/mode';
 import { Paywall } from '@/components/Paywall';
@@ -256,7 +257,7 @@ function LegalRoute({ lang }: { lang?: Language }) {
   useEffect(() => { if (!loading && !session && want !== language) setLanguage(want); }, [want, language, setLanguage, loading, session]);
   if (page === 'blog') return <Navigate to={lang === 'en' ? '/en/blog' : '/blog'} replace />;
   if (!page || !LEGAL_PAGES.includes(page)) return <Navigate to="/" replace />;
-  return <LegalPage page={page as LegalPageKey} />;
+  return <Suspense fallback={<Loading fullPage />}><LegalPage page={page as LegalPageKey} /></Suspense>;
 }
 
 /** /demo: switches this tab to the sample workspace (full reload so the demo client loads). */

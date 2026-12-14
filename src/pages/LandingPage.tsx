@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ShieldCheck, TrendingUp,
@@ -6,7 +6,6 @@ import {
   PlayCircle, Building2, Globe,
 } from 'lucide-react';
 import { Logo } from '@/components/Logo';
-import { POSTS, PRODUCT_LABEL } from '@/lib/blog/posts';
 import { useHreflangLinks } from '@/lib/useHreflang';
 
 import { BrandLogo } from '@/components/BrandLogos';
@@ -62,13 +61,22 @@ const INTEGRATION_GROUPS: { where: { fr: string; en: string }; what: { fr: strin
 
 
 
-// Resource cards point to real blog articles (src/lib/blog/posts.ts).
-const reports = POSTS.slice().sort((x, y) => y.date.localeCompare(x.date)).slice(0, 3).map((p) => ({
-  slug: p.slug,
-  tag: { fr: PRODUCT_LABEL[p.product], en: PRODUCT_LABEL[p.product] },
-  title: { fr: p.fr.title, en: p.en.title },
-  cta: { fr: 'Lire l’article', en: 'Read the article' },
-}));
+// Resource cards point to real blog articles (src/lib/blog/posts.ts). The article bodies
+// (~50 KB) are not needed to paint the landing page: they load after it, in their own chunk.
+type ReportCard = { slug: string; tag: string; title: { fr: string; en: string } };
+function useLatestPosts(): ReportCard[] | null {
+  const [cards, setCards] = useState<ReportCard[] | null>(null);
+  useEffect(() => {
+    let alive = true;
+    import('@/lib/blog/posts').then(({ POSTS, PRODUCT_LABEL }) => {
+      if (!alive) return;
+      setCards(POSTS.slice().sort((x, y) => y.date.localeCompare(x.date)).slice(0, 3)
+        .map((p) => ({ slug: p.slug, tag: PRODUCT_LABEL[p.product], title: { fr: p.fr.title, en: p.en.title } })));
+    }).catch(() => { if (alive) setCards([]); });
+    return () => { alive = false; };
+  }, []);
+  return cards;
+}
 
 const plans = [
   { name: 'Starter', monthly: 19, annual: 190, tagline: { fr: 'Pour démarrer', en: 'To get started' }, desc: { fr: 'Ventes, service et marketing avec des agents pré-construits.', en: 'Sales, service and marketing with pre-built agents.' }, cta: { fr: 'Commencer', en: 'Get started' }, popular: false },
@@ -98,6 +106,7 @@ function Check({ value }: { value: boolean | string }) {
 
 export function LandingPage() {
   const { language, setLanguage } = useAuth();
+  const reports = useLatestPosts();
   const navigate = useNavigate();
   useHreflangLinks('');
   const lang = language;
@@ -458,11 +467,13 @@ export function LandingPage() {
             <SplitReveal className="text-3xl font-bold tracking-tight text-ink-950 sm:text-4xl" parts={lang === 'fr' ? 'Découvrez Atlas CRM en profondeur' : 'Go deeper with Atlas CRM'} />
           </div>
           <div className="reveal lp-stagger mt-14 grid gap-6 md:grid-cols-3">
-            {reports.map((r) => (
-              <div key={r.title[contentLang]} className="lp-spot flex flex-col rounded-2xl border border-ink-100 bg-white p-7 shadow-sm transition hover:shadow-lg">
-                <span className="rounded-full bg-primary-50 px-3 py-1 text-xs font-semibold text-primary-700 self-start">{r.tag[contentLang]}</span>
+            {reports === null
+              ? [0, 1, 2].map((i) => <div key={i} className="h-48 animate-pulse rounded-2xl border border-ink-100 bg-white" aria-hidden="true" />)
+              : reports.map((r) => (
+              <div key={r.slug} className="lp-spot flex flex-col rounded-2xl border border-ink-100 bg-white p-7 shadow-sm transition hover:shadow-lg">
+                <span className="rounded-full bg-primary-50 px-3 py-1 text-xs font-semibold text-primary-700 self-start">{r.tag}</span>
                 <h3 className="mt-4 flex-1 text-lg font-bold leading-7 text-ink-900">{r.title[contentLang]}</h3>
-                <Link to={`${contentLang === 'en' ? '/en' : ''}/blog/${r.slug}`} className="mt-5 inline-flex items-center gap-1 text-sm font-semibold text-primary-700 hover:underline">{r.cta[contentLang]} <ArrowRight size={14} /></Link>
+                <Link to={`${contentLang === 'en' ? '/en' : ''}/blog/${r.slug}`} className="mt-5 inline-flex items-center gap-1 text-sm font-semibold text-primary-700 hover:underline">{contentLang === 'fr' ? 'Lire l’article' : 'Read the article'} <ArrowRight size={14} /></Link>
               </div>
             ))}
           </div>
