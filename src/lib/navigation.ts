@@ -9,6 +9,7 @@ import {
   KeyRound, Radio, Star, Shuffle, Trophy, SlidersHorizontal,
   CandlestickChart, LineChart, Headset, PhoneCall, MessageCircle,
 } from 'lucide-react';
+import type { AccessKey } from '@/lib/access';
 
 /**
  * Single source of truth for the app's navigation. The sidebar, the
@@ -17,6 +18,8 @@ import {
  * Every `to` must match a <Route> in src/App.tsx.
  */
 export interface NavItem {
+  /** Module needed to see the page (src/lib/access.ts); none = everyone. */
+  access?: AccessKey;
   to: string;
   labelKey: string;
   icon: ComponentType<{ size?: number | string; className?: string }>;
@@ -46,16 +49,16 @@ export const NAV_SECTIONS: NavSection[] = [
     id: 'crm',
     titleKey: 'nav.crm',
     items: [
-      { to: '/app/contacts', labelKey: 'nav.contacts', icon: Users, keywords: 'client customer people personnes' },
-      { to: '/app/companies', labelKey: 'nav.companies', icon: Building2, keywords: 'account compte entreprise société' },
-      { to: '/app/leads', labelKey: 'nav.leads', icon: UserPlus, keywords: 'prospect piste' },
-      { to: '/app/deals', labelKey: 'nav.deals', icon: Handshake, keywords: 'opportunity opportunité affaire vente sale' },
-      { to: '/app/pipelines', labelKey: 'nav.pipelines', icon: KanbanSquare, keywords: 'kanban stages étapes' },
+      { to: '/app/contacts', access: 'contacts', labelKey: 'nav.contacts', icon: Users, keywords: 'client customer people personnes' },
+      { to: '/app/companies', access: 'companies', labelKey: 'nav.companies', icon: Building2, keywords: 'account compte entreprise société' },
+      { to: '/app/leads', access: 'leads', labelKey: 'nav.leads', icon: UserPlus, keywords: 'prospect piste' },
+      { to: '/app/deals', access: 'deals', labelKey: 'nav.deals', icon: Handshake, keywords: 'opportunity opportunité affaire vente sale' },
+      { to: '/app/pipelines', access: 'deals', labelKey: 'nav.pipelines', icon: KanbanSquare, keywords: 'kanban stages étapes' },
       { to: '/app/activities', labelKey: 'nav.activities', icon: Activity, keywords: 'task tâche call appel meeting' },
       { to: '/app/tasks', labelKey: 'nav.tasks', icon: ListChecks, keywords: 'todo to-do tâche task à faire overdue retard' },
       { to: '/app/calendar', labelKey: 'nav.calendar', icon: Calendar, keywords: 'agenda planning rendez-vous' },
-      { to: '/app/live', labelKey: 'nav.liveActivity', icon: Radio, keywords: 'live direct trading deposit dépôt events événements webhook zanldo aircall ringover temps réel' },
-      { to: '/app/reviews', labelKey: 'nav.reviews', icon: Star, keywords: 'avis review rating note satisfaction' },
+      { to: '/app/live', access: 'contacts', labelKey: 'nav.liveActivity', icon: Radio, keywords: 'live direct trading deposit dépôt events événements webhook zanldo aircall ringover temps réel' },
+      { to: '/app/reviews', access: 'contacts', labelKey: 'nav.reviews', icon: Star, keywords: 'avis review rating note satisfaction' },
     ],
   },
   {
@@ -63,26 +66,26 @@ export const NAV_SECTIONS: NavSection[] = [
     titleKey: 'nav.brokerage',
     brokerageOnly: true,
     items: [
-      { to: '/app/brokerage', labelKey: 'nav.brokerageOverview', icon: LineChart, keywords: 'courtage brokerage ftd dépôts deposits retraits withdrawals net' },
-      { to: '/app/traders', labelKey: 'nav.traders', icon: CandlestickChart, keywords: 'trader client compte account kyc rétention retention segment' },
-      { to: '/app/whatsapp', labelKey: 'nav.whatsappInbox', icon: MessageCircle, keywords: 'whatsapp boîte inbox conversation message client' },
-      { to: '/app/contact-center', labelKey: 'nav.contactCenter', icon: Headset, keywords: 'agents appels calls conversions centre de contact call center' },
-      { to: '/app/trading-platforms', labelKey: 'nav.tradingPlatforms', icon: Radio, keywords: 'mt4 mt5 metatrader ctrader dxtrade match-trader tradingview plateforme connecteur sync' },
-      { to: '/app/telephony', labelKey: 'nav.telephony', icon: PhoneCall, keywords: 'dialer sip voip twilio telnyx vicidial aircall five9 opérateur carrier' },
-      { to: '/app/whatsapp-numbers', labelKey: 'nav.whatsappNumbers', icon: MessageCircle, keywords: 'whatsapp cloud api numéro number meta' },
+      { to: '/app/brokerage', access: 'trading', labelKey: 'nav.brokerageOverview', icon: LineChart, keywords: 'courtage brokerage ftd dépôts deposits retraits withdrawals net' },
+      { to: '/app/traders', access: 'traders', labelKey: 'nav.traders', icon: CandlestickChart, keywords: 'trader client compte account kyc rétention retention segment' },
+      { to: '/app/whatsapp', access: 'whatsapp', labelKey: 'nav.whatsappInbox', icon: MessageCircle, keywords: 'whatsapp boîte inbox conversation message client' },
+      { to: '/app/contact-center', access: 'telephony', labelKey: 'nav.contactCenter', icon: Headset, keywords: 'agents appels calls conversions centre de contact call center' },
+      { to: '/app/trading-platforms', access: 'connectors', labelKey: 'nav.tradingPlatforms', icon: Radio, keywords: 'mt4 mt5 metatrader ctrader dxtrade match-trader tradingview plateforme connecteur sync' },
+      { to: '/app/telephony', access: 'connectors', labelKey: 'nav.telephony', icon: PhoneCall, keywords: 'dialer sip voip twilio telnyx vicidial aircall five9 opérateur carrier' },
+      { to: '/app/whatsapp-numbers', access: 'connectors', labelKey: 'nav.whatsappNumbers', icon: MessageCircle, keywords: 'whatsapp cloud api numéro number meta' },
     ],
   },
   {
     id: 'business',
     titleKey: 'nav.business',
     items: [
-      { to: '/app/products', labelKey: 'nav.products', icon: Package, keywords: 'catalog catalogue produit' },
-      { to: '/app/quotes', labelKey: 'nav.quotes', icon: FileText, keywords: 'devis quote proposal' },
-      { to: '/app/orders', labelKey: 'nav.orders', icon: ShoppingCart, keywords: 'commande order' },
-      { to: '/app/invoices', labelKey: 'nav.invoices', icon: Receipt, keywords: 'facture invoice billing' },
-      { to: '/app/payments', labelKey: 'nav.payments', icon: CreditCard, keywords: 'paiement encaissement' },
-      { to: '/app/marketing', labelKey: 'nav.marketing', icon: Megaphone, keywords: 'campaign campagne email' },
-      { to: '/app/support', labelKey: 'nav.support', icon: LifeBuoy, keywords: 'ticket helpdesk service client' },
+      { to: '/app/products', access: 'deals', labelKey: 'nav.products', icon: Package, keywords: 'catalog catalogue produit' },
+      { to: '/app/quotes', access: 'deals', labelKey: 'nav.quotes', icon: FileText, keywords: 'devis quote proposal' },
+      { to: '/app/orders', access: 'deals', labelKey: 'nav.orders', icon: ShoppingCart, keywords: 'commande order' },
+      { to: '/app/invoices', access: 'invoices', labelKey: 'nav.invoices', icon: Receipt, keywords: 'facture invoice billing' },
+      { to: '/app/payments', access: 'invoices', labelKey: 'nav.payments', icon: CreditCard, keywords: 'paiement encaissement' },
+      { to: '/app/marketing', access: 'leads', labelKey: 'nav.marketing', icon: Megaphone, keywords: 'campaign campagne email' },
+      { to: '/app/support', access: 'contacts', labelKey: 'nav.support', icon: LifeBuoy, keywords: 'ticket helpdesk service client' },
     ],
   },
   {
@@ -100,29 +103,29 @@ export const NAV_SECTIONS: NavSection[] = [
     id: 'analytics',
     titleKey: 'nav.analytics',
     items: [
-      { to: '/app/reports', labelKey: 'nav.reports', icon: BarChart3, keywords: 'rapport report stats' },
-      { to: '/app/dashboards', labelKey: 'nav.dashboards', icon: LayoutGrid, keywords: 'tableau widget' },
-      { to: '/app/ai-insights', labelKey: 'nav.aiInsights', icon: Lightbulb, keywords: 'insight prédiction forecast' },
+      { to: '/app/reports', access: 'reports', labelKey: 'nav.reports', icon: BarChart3, keywords: 'rapport report stats' },
+      { to: '/app/dashboards', access: 'reports', labelKey: 'nav.dashboards', icon: LayoutGrid, keywords: 'tableau widget' },
+      { to: '/app/ai-insights', access: 'reports', labelKey: 'nav.aiInsights', icon: Lightbulb, keywords: 'insight prédiction forecast' },
     ],
   },
   {
     id: 'team',
     titleKey: 'nav.team',
     items: [
-      { to: '/app/employees', labelKey: 'nav.employees', icon: UserCog, keywords: 'staff employé collaborateur user utilisateur' },
-      { to: '/app/teams', labelKey: 'nav.teams', icon: UsersRound, keywords: 'équipe group' },
-      { to: '/app/permissions', labelKey: 'nav.permissions', icon: ShieldCheck, keywords: 'role rôle rbac access accès' },
-      { to: '/app/distribution', labelKey: 'nav.distribution', icon: Shuffle, keywords: 'distribuer assign attribuer leads portefeuille portfolio round robin import' },
-      { to: '/app/performance', labelKey: 'nav.performance', icon: Trophy, keywords: 'performance kpi agent appels calls écouter listen recording enregistrement qc' },
+      { to: '/app/employees', access: 'team', labelKey: 'nav.employees', icon: UserCog, keywords: 'staff employé collaborateur user utilisateur' },
+      { to: '/app/teams', access: 'team', labelKey: 'nav.teams', icon: UsersRound, keywords: 'équipe group' },
+      { to: '/app/permissions', access: 'admin', labelKey: 'nav.permissions', icon: ShieldCheck, keywords: 'role rôle rbac access accès' },
+      { to: '/app/distribution', access: 'team', labelKey: 'nav.distribution', icon: Shuffle, keywords: 'distribuer assign attribuer leads portefeuille portfolio round robin import' },
+      { to: '/app/performance', access: 'reports', labelKey: 'nav.performance', icon: Trophy, keywords: 'performance kpi agent appels calls écouter listen recording enregistrement qc' },
     ],
   },
   {
     id: 'integrations',
     titleKey: 'nav.integrations',
     items: [
-      { to: '/app/marketplace', labelKey: 'nav.appMarketplace', icon: Store, keywords: 'apps intégration connect' },
-      { to: '/app/connected-apps', labelKey: 'nav.connectedApps', icon: Plug, keywords: 'integration intégration' },
-      { to: '/app/api-webhooks', labelKey: 'nav.apiWebhooks', icon: Webhook, keywords: 'api key clé webhook developer' },
+      { to: '/app/marketplace', access: 'settings', labelKey: 'nav.appMarketplace', icon: Store, keywords: 'apps intégration connect' },
+      { to: '/app/connected-apps', access: 'settings', labelKey: 'nav.connectedApps', icon: Plug, keywords: 'integration intégration' },
+      { to: '/app/api-webhooks', access: 'settings', labelKey: 'nav.apiWebhooks', icon: Webhook, keywords: 'api key clé webhook developer' },
     ],
   },
   {
@@ -130,18 +133,30 @@ export const NAV_SECTIONS: NavSection[] = [
     titleKey: 'nav.system',
     items: [
       { to: '/app/notifications', labelKey: 'nav.notifications', icon: Bell, keywords: 'alert alerte' },
-      { to: '/app/audit-log', labelKey: 'nav.auditLog', icon: ScrollText, keywords: 'audit journal log history historique' },
-      { to: '/app/workspace', labelKey: 'nav.workspace', icon: SlidersHorizontal, keywords: 'masquer mask pii portefeuille portfolio secteur industry champs fields sous-domaine subdomain adresse' },
+      { to: '/app/audit-log', access: 'compliance', labelKey: 'nav.auditLog', icon: ScrollText, keywords: 'audit journal log history historique' },
+      { to: '/app/workspace', access: 'admin', labelKey: 'nav.workspace', icon: SlidersHorizontal, keywords: 'masquer mask pii portefeuille portfolio secteur industry champs fields sous-domaine subdomain adresse' },
       { to: '/app/settings', labelKey: 'nav.settings', icon: Settings, keywords: 'paramètres preferences organisation profile profil branding' },
-      { to: '/app/billing', labelKey: 'nav.billing', icon: CreditCard, keywords: 'plan subscription abonnement facturation upgrade' },
+      { to: '/app/billing', access: 'billing', labelKey: 'nav.billing', icon: CreditCard, keywords: 'plan subscription abonnement facturation upgrade' },
       { to: '/app/usage', labelKey: 'nav.usage', icon: Gauge, keywords: 'utilisation quota limits limites' },
     ],
   },
 ];
 
 /** Sections visible for this organization (the brokerage suite only for brokerages). */
-export function visibleSections(isBrokerage: boolean): NavSection[] {
-  return NAV_SECTIONS.filter((s) => !s.brokerageOnly || isBrokerage);
+export function visibleSections(isBrokerage: boolean, can: (k: AccessKey | undefined) => boolean = () => true): NavSection[] {
+  return NAV_SECTIONS.filter((s) => !s.brokerageOnly || isBrokerage)
+    .map((s) => ({ ...s, items: s.items.filter((i) => can(i.access)) }))
+    .filter((s) => s.items.length > 0);
+}
+
+/** Access key of the page at `path` (longest matching menu entry, so /app/traders/123 → traders). */
+export function accessForPath(path: string): AccessKey | undefined {
+  let best: NavItem | undefined;
+  for (const s of NAV_SECTIONS) for (const i of s.items) {
+    if (i.to === '/app') continue;
+    if ((path === i.to || path.startsWith(`${i.to}/`)) && (!best || i.to.length > best.to.length)) best = i;
+  }
+  return best?.access;
 }
 
 /** Platform-level pages, only shown to super admins. */

@@ -23,6 +23,7 @@ import { AtlasMark } from '@/components/AtlasMark';
 import { COUNTRIES, CURRENCIES, TIMEZONES } from '@/lib/i18n-countries';
 import { fetchRoles, createRole, deleteRole, setRolePermissions, fetchPermissions, MODULES, ACTIONS, type RbacRole, type PermissionModule, type PermissionAction } from '@/lib/rbac';
 import { usePlanAccess, PLAN_PRICES, isContactSalesPlan } from '@/lib/plans';
+import { useAccess } from '@/lib/access';
 import type { Notification, AuditLog, Organization, Profile, Plan } from '@/types';
 import type { Language } from '@/lib/i18n';
 
@@ -166,7 +167,10 @@ export function SettingsPage() {
     initialTab === 'profile' || initialTab === 'branding' || initialTab === 'whitelabel' || initialTab === 'roles' || initialTab === 'security' || initialTab === 'ai' ? initialTab : 'account'
   );
 
-  const tabs = [
+  // Organization tabs are for owner/admin (the server only lets them write organizations);
+  // every member keeps their own profile (photo, name) and personal security (2FA, sessions).
+  const orgAdmin = useAccess().isAdmin;
+  const allTabs = [
     { key: 'account' as const, label: language === 'fr' ? 'Compte' : 'Account', icon: Building2 },
     { key: 'profile' as const, label: language === 'fr' ? 'Profil' : 'Profile', icon: User },
     { key: 'branding' as const, label: language === 'fr' ? 'Branding' : 'Branding', icon: ImageIcon },
@@ -175,6 +179,8 @@ export function SettingsPage() {
     { key: 'security' as const, label: language === 'fr' ? 'Sécurité' : 'Security', icon: Lock },
     { key: 'ai' as const, label: language === 'fr' ? 'Assistant IA' : 'AI Assistant', icon: Sparkles },
   ];
+  const tabs = orgAdmin ? allTabs : allTabs.filter((tab) => tab.key === 'profile' || tab.key === 'security');
+  const shownTab = tabs.some((tab) => tab.key === activeTab) ? activeTab : 'profile';
 
   return (
     <div className="animate-fade-in">
@@ -186,7 +192,7 @@ export function SettingsPage() {
             <button
               key={tab.key}
               onClick={() => setActiveTab(tab.key)}
-              className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition ${activeTab === tab.key ? 'border-primary-600 text-primary-600' : 'border-transparent text-ink-500 hover:text-ink-700'}`}
+              className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition ${shownTab === tab.key ? 'border-primary-600 text-primary-600' : 'border-transparent text-ink-500 hover:text-ink-700'}`}
             >
               <tab.icon size={16} />
               {tab.label}
@@ -194,13 +200,13 @@ export function SettingsPage() {
           ))}
         </div>
 
-        {activeTab === 'account' && <AccountTab language={language} organization={organization} onSave={refreshOrg} />}
-        {activeTab === 'profile' && <ProfileTab language={language} profile={profile} />}
-        {activeTab === 'branding' && <BrandingTab language={language} organization={organization} onSave={refreshOrg} />}
-        {activeTab === 'whitelabel' && <WhiteLabelTab language={language} />}
-        {activeTab === 'roles' && <RolesPermissionsTab language={language} organization={organization} />}
-        {activeTab === 'security' && <SecurityTab language={language} organization={organization} onSave={refreshOrg} />}
-        {activeTab === 'ai' && <AIProviderTab language={language} organization={organization} onSave={refreshOrg} />}
+        {shownTab === 'account' && <AccountTab language={language} organization={organization} onSave={refreshOrg} />}
+        {shownTab === 'profile' && <ProfileTab language={language} profile={profile} />}
+        {shownTab === 'branding' && <BrandingTab language={language} organization={organization} onSave={refreshOrg} />}
+        {shownTab === 'whitelabel' && <WhiteLabelTab language={language} />}
+        {shownTab === 'roles' && <RolesPermissionsTab language={language} organization={organization} />}
+        {shownTab === 'security' && <SecurityTab language={language} organization={organization} onSave={refreshOrg} />}
+        {shownTab === 'ai' && <AIProviderTab language={language} organization={organization} onSave={refreshOrg} />}
       </div>
     </div>
   );
@@ -766,6 +772,7 @@ function RolesPermissionsTab({ language, organization }: { language: Language; o
 /* ── Security Tab ── */
 function SecurityTab({ language, organization, onSave }: { language: Language; organization: Organization | null; onSave: () => Promise<void> }) {
   const { hasFeature: hasPlanFeature } = usePlanAccess();
+  const orgAdmin = useAccess().isAdmin;
   const [factors, setFactors] = useState<Factor[]>([]);
   const [loading, setLoading] = useState(true);
   const [enrolling, setEnrolling] = useState(false);
@@ -909,7 +916,7 @@ function SecurityTab({ language, organization, onSave }: { language: Language; o
         </button>
       </div>
 
-      <SsoSection language={language} organization={organization} allowed={hasPlanFeature('ssoSaml')} onSave={onSave} />
+      {orgAdmin && <SsoSection language={language} organization={organization} allowed={hasPlanFeature('ssoSaml')} onSave={onSave} />}
     </div>
   );
 }

@@ -202,7 +202,7 @@ export async function fintexClientIdByEmail(base: string, apiKey: string, email:
 export interface FintexStats { accounts: number; transactions: number; positions: number; closed: number; errors: string[]; notes: string[] }
 
 export async function fintexTest(base: string | null, apiKey: string) {
-  if (!apiKey.startsWith("fxc_")) return { ok: false, msg: "La clé API Fintex commence par fxc_ (Back-office Fintex > CRM connectors > Create key)." };
+  if (!apiKey.startsWith("fxc_")) return { ok: false, msg: apiKey.startsWith("wh") ? "Ce champ attend la clé API fxc_ (Fintex > CRM connectors > Clés API du CRM > Créer la clé). Les secrets whsec_/whin_ servent au webhook, qui fonctionne sans elle." : "La clé API Fintex commence par fxc_ (Fintex > CRM connectors > Clés API du CRM > Créer la clé)." };
   const r = await fintexFetch(base || "", apiKey, "GET", "/me");
   if (r.status !== 200) return { ok: false, msg: `Fintex a refusé la clé (${r.status}) : ${fintexError(r)}` };
   const d = (r.json.data || {}) as Row; const key = (d.key || {}) as Row; const conn = (d.connection || {}) as Row;

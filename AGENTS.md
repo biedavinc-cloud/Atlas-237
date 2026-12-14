@@ -135,7 +135,7 @@ and individual pages. Tables expected: contacts, companies, leads, deals, pipeli
 activities, products, quotes, orders, invoices, payments, campaigns, tickets, ai_agents,
 ai_tasks, approvals, workflows, ai_memory, knowledge_documents, integrations, api_keys,
 webhooks, notifications, audit_logs, profiles, organizations. SQL migrations are at
-`supabase/migrations/` (latest: `20261213150000_063_revoke_trigger_fn.sql`).
+`supabase/migrations/` (latest: `20261214043700_069_fk_indexes.sql`; file versions match the live `schema_migrations`).
 - Whenever you add or edit a `ListPage` `formFields` array, or a direct
   `supabase.from(table).insert({...})` / `.update({...})` call anywhere else,
   double-check every key against the table's real columns in
@@ -1512,7 +1512,54 @@ or inline `lang === 'fr' ? '...' : '...'` ternaries. Key files verified:
   personal/team/org with default, CSV of visible columns),
   `src/lib/brokerage.ts` (catalogs and labels). Demo: switching to brokerage
   seeds a fictional sample (`buildBrokerageSeed`), no connection shown.
-- Not built yet: WhatsApp inbound inbox (webhook + conversations, 24 h window
-  enforcement), click-to-call through dialers/SIP, dialer webhooks for agent
-  states and dispositions, automation triggers on FTD / inactivity / missed
-  call, extra custom-field types (currency, multi-select, URL…).
+- Not built yet: dialer webhooks for agent states and dispositions, extra
+  custom-field types (currency, multi-select, URL…).
+
+## Brokerage, round 2 (064–069, Dec 2026)
+- **Plan**: feature `brokerage` (Pro + Enterprise) in `PLAN_FEATURES`,
+  `org_plan_has_feature`, the pricing matrix and Billing (065).
+  `set_business_type` refuses without it; trader/agent writes and KYC uploads
+  have RESTRICTIVE plan policies. Nav: `business_type==='brokerage' &&
+  hasFeature('brokerage')`.
+- **Fintex** (064, `_shared/fintex.ts`): Fintex → Atlas = signed webhook to
+  `events-ingest?platform=fintex` (`X-Fintex-Signature = sha256=HMAC(whsec_,
+  "<ts>.<raw>")`, 5 min window; Bearer = an Atlas event key). Atlas → Fintex =
+  REST `/api/crm/v1` with an `fxc_<id>_<secret>` key (role Manager for
+  deposits/withdrawals): sync every 10 min + note/task/message/call/account
+  actions from the trader profile. Fintex shows three secrets: `whsec_` →
+  Atlas "signing secret", `fxc_` → Atlas "API key", `whin_` is NOT used by
+  Atlas (Fintex's own inbound-command secret). `trading-connector` save moves a
+  pasted whsec_/fxc_ to the right field and drops whin_; the form warns inline
+  (`keyMismatch`). Withdrawal "approved" in Fintex = processing, not executed.
+- **Avatars** (066): public bucket `avatars`, `<uid>/avatar-<ts>.<ext>`, 2 MB
+  images, policies on the user's own folder only (no public list policy).
+  Settings → Profile (`AvatarField`), shown via `src/components/Avatar.tsx`.
+- **Click-to-call**: `telephony-connector` `dial` (any member who can see the
+  contact/lead) for 3CX V20 Call Control (client credentials → devices →
+  makecall; needs an 8SC+ Enterprise licence), Voiso (click2call with the
+  contact-center key), Squaretalk (click-to-call URL template from the portal:
+  its API reference is not public), VICIdial/GoAutoDial (agent API
+  external_dial). `config.agent_map` {user_id: extension}. `DialButton` on
+  trader, contact and lead pages.
+- **WhatsApp inbox** (067): `whatsapp-webhook` (verify_jwt=false; GET
+  verify_token, POST signed with the number's app secret), `wa_conversations`
+  / `wa_messages` (select-only RLS via `can_see_wa_conversation`), sending
+  through `telephony-connector` wa_* actions with the 24 h window enforced
+  (templates outside it). Page `/app/whatsapp`.
+- **Automations** (068): FTD → welcome task + managers notified; withdrawal
+  request → owner/admin/manager/finance notified once; missed call →
+  call-back task (1/day); margin call / stop-out → agent notified; daily
+  `brokerage_daily_rules()` (pg_cron `brokerage-daily`) → follow-up task for
+  inactive traders. Rules editable in Workspace (`workspace_settings.brokerage_rules`).
+- **FK indexes** (069): every foreign key has a covering index.
+
+## Access model in the UI (Dec 2026)
+- `src/lib/access.ts` `useAccess()`: owner/admin (and platform staff) see
+  everything; other base roles get `ROLE_DEFAULTS` modules, plus the modules
+  of the RBAC roles assigned to them (`rbac_user_roles → rbac_permissions`).
+  Each nav item has `access` (a `PermissionModule`, or `'admin'`);
+  `visibleSections(isBrokerage, can)` filters the sidebar and ⌘K, and
+  AppLayout shows "Accès réservé" for a typed URL the role can't use
+  (`accessForPath`). Settings: non-admins only get Profile + personal
+  Security (2FA, sessions; SSO is admin-only). This mirrors the server rules
+  (RLS / edge functions stay authoritative). New page → give it an `access`.

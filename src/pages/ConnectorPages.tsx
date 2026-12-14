@@ -31,6 +31,16 @@ function CopyBtn({ text }: { text: string }) {
   return <button type="button" className="btn-icon h-8 w-8" aria-label="Copy" onClick={() => { navigator.clipboard.writeText(text); setOk(true); setTimeout(() => setOk(false), 1500); }}>{ok ? <Check size={14} /> : <Copy size={14} />}</button>;
 }
 
+/** Fintex shows several secrets that look alike: say right away when one is pasted in the wrong field. */
+function keyMismatch(key: string, value: string, fr: boolean): string | null {
+  const v = value.trim();
+  if (!v) return null;
+  if (key === 'api_key' && v.startsWith('whsec_')) return fr ? 'Ceci est le secret de signature du webhook (whsec_) : il sera rangé dans le bon champ. La clé API commence par fxc_.' : 'This is the webhook signing secret (whsec_): it will be stored in the right field. The API key starts with fxc_.';
+  if (v.startsWith('whin_')) return fr ? 'Le secret whin_ n’est pas utile à Atlas (commandes signées vers Fintex) : il sera ignoré.' : 'The whin_ secret is not used by Atlas (signed commands to Fintex): it will be ignored.';
+  if (key === 'signing_secret' && v.startsWith('fxc_')) return fr ? 'Ceci est la clé API (fxc_) : elle sera rangée dans le champ Clé API.' : 'This is the API key (fxc_): it will be stored in the API key field.';
+  return null;
+}
+
 function FieldInputs({ fields, values, set, secretsSet, fr }: { fields: FieldDef[]; values: Record<string, string>; set: (k: string, v: string) => void; secretsSet: string[]; fr: boolean }) {
   return (
     <div className="grid gap-3 sm:grid-cols-2">
@@ -39,6 +49,7 @@ function FieldInputs({ fields, values, set, secretsSet, fr }: { fields: FieldDef
           <input className="input mt-1" type={f.secret ? 'password' : 'text'} autoComplete="off" value={values[f.key] || ''} onChange={(e) => set(f.key, e.target.value)}
             placeholder={f.secret && secretsSet.includes(f.key) ? (fr ? '•••• enregistré (laisser vide pour garder)' : '•••• saved (leave blank to keep)') : f.placeholder || ''} />
           {f.help && <span className="mt-0.5 block text-xs text-ink-500">{tr(f.help, fr)}</span>}
+          {keyMismatch(f.key, values[f.key] || '', fr) && <span className="mt-0.5 block text-xs font-medium text-amber-700">{keyMismatch(f.key, values[f.key] || '', fr)}</span>}
         </label>
       ))}
     </div>

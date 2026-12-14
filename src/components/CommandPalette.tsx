@@ -1,4 +1,5 @@
 import { usePlanAccess } from '@/lib/plans';
+import { useAccess } from '@/lib/access';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Search, CornerDownLeft, Sparkles, Plus } from 'lucide-react';
@@ -25,6 +26,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const { language, isSuperAdmin, organization } = useAuth();
   const { hasFeature } = usePlanAccess();
   const isBrokerage = organization?.business_type === 'brokerage' && hasFeature('brokerage');
+  const { can } = useAccess();
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -34,7 +36,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const entries = useMemo<Entry[]>(() => {
     const pages = t('shell.pages', language);
     const out: Entry[] = [];
-    for (const section of visibleSections(isBrokerage)) {
+    for (const section of visibleSections(isBrokerage, can)) {
       const sectionLabel = section.titleKey ? t(section.titleKey, language) : pages;
       for (const item of section.items) {
         const label = t(item.labelKey, language);
@@ -60,7 +62,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       }
     }
     return out;
-  }, [language, isSuperAdmin, isBrokerage]);
+  }, [language, isSuperAdmin, isBrokerage, can]);
 
   const results = useMemo(() => {
     const q = normalize(query);

@@ -121,7 +121,7 @@ Deno.serve(async (req) => {
     if (!fc) return json({ ok: false, msg: "Aucune connexion Fintex." });
     const { data: fs } = await db.from("connector_secrets").select("secret").eq("kind", "trading").eq("connection_id", fc.id).eq("org_id", org).maybeSingle();
     const apiKey = String(((fs?.secret || {}) as Row).api_key || "");
-    if (!apiKey) return json({ ok: false, msg: "Ajoutez la clé API Fintex (fxc_…) dans Plateformes de trading > Fintex." });
+    if (!apiKey || !String(apiKey).startsWith("fxc_")) return json({ ok: false, msg: "Ajoutez la clé API Fintex (fxc_…) dans Plateformes de trading > Fintex." });
     let clientRef = c?.external_source === FINTEX_REF ? (c.external_id as string | null) : null;
     if (!clientRef) {
       clientRef = await fintexClientIdByEmail(fc.base_url || "", apiKey, c?.email);
@@ -180,12 +180,24 @@ Deno.serve(async (req) => {
     const allowedKeys = SECRET_FIELDS[platform] || [];
     const patch: Row = {};
     for (const k of allowedKeys) if (typeof incoming[k] === "string" && (incoming[k] as string).trim()) patch[k] = (incoming[k] as string).trim();
+    let notice = "";
+    if (platform === "fintex") {
+      // Fintex shows three secrets; only whsec_ (webhook signature) and fxc_ (REST key) belong in Atlas.
+      // Put a pasted whsec_ where it belongs and drop whin_ (Fintex's own inbound-command secret).
+      for (const k of ["api_key", "signing_secret"]) {
+        const v = patch[k] as string | undefined;
+        if (!v) continue;
+        if (v.startsWith("whsec_")) { patch.signing_secret = v; if (k === "api_key") delete patch.api_key; }
+        else if (v.startsWith("whin_")) { delete patch[k]; notice = "Le secret whin_ n’est pas utilisé par Atlas (il sert aux commandes signées vers Fintex) : il a été ignoré."; }
+        else if (k === "signing_secret" && v.startsWith("fxc_")) { patch.api_key = v; delete patch.signing_secret; }
+      }
+    }
     if (Object.keys(patch).length) {
       const { data: cur } = await db.from("connector_secrets").select("secret").eq("kind", "trading").eq("connection_id", id).maybeSingle();
       await db.from("connector_secrets").upsert({ kind: "trading", connection_id: id, org_id: org, secret: { ...((cur?.secret || {}) as Row), ...patch }, updated_at: new Date().toISOString() });
     }
     await db.from("audit_logs").insert({ org_id: org, actor_type: "user", actor_id: u.user.id, action: body.id ? "update" : "create", entity_type: "trading_connection", entity_id: id, entity_name: label, changes: { platform, base_url, secret_fields_changed: Object.keys(patch) }, source: "trading-connector" });
-    return json({ ok: true, id });
+    return json({ ok: true, id, notice: notice || undefined });
   }
 
   const conn = await loadConn(body.id);
