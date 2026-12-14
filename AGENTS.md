@@ -135,7 +135,7 @@ and individual pages. Tables expected: contacts, companies, leads, deals, pipeli
 activities, products, quotes, orders, invoices, payments, campaigns, tickets, ai_agents,
 ai_tasks, approvals, workflows, ai_memory, knowledge_documents, integrations, api_keys,
 webhooks, notifications, audit_logs, profiles, organizations. SQL migrations are at
-`supabase/migrations/` (latest: `20261214043700_069_fk_indexes.sql`; file versions match the live `schema_migrations`).
+`supabase/migrations/` (latest: `072_telephony_webhook`; 064–069 file versions match the live `schema_migrations`, 070–072 were applied live with their own versions).
 - Whenever you add or edit a `ListPage` `formFields` array, or a direct
   `supabase.from(table).insert({...})` / `.update({...})` call anywhere else,
   double-check every key against the table's real columns in
@@ -1512,8 +1512,7 @@ or inline `lang === 'fr' ? '...' : '...'` ternaries. Key files verified:
   personal/team/org with default, CSV of visible columns),
   `src/lib/brokerage.ts` (catalogs and labels). Demo: switching to brokerage
   seeds a fictional sample (`buildBrokerageSeed`), no connection shown.
-- Not built yet: dialer webhooks for agent states and dispositions, extra
-  custom-field types (currency, multi-select, URL…).
+- Dialer webhooks, call results and extra custom-field types: see "Contact center, round 3" below.
 
 ## Brokerage, round 2 (064–069, Dec 2026)
 - **Plan**: feature `brokerage` (Pro + Enterprise) in `PLAN_FEATURES`,
@@ -1563,3 +1562,36 @@ or inline `lang === 'fr' ? '...' : '...'` ternaries. Key files verified:
   (`accessForPath`). Settings: non-admins only get Profile + personal
   Security (2FA, sessions; SSO is admin-only). This mirrors the server rules
   (RLS / edge functions stay authoritative). New page → give it an `access`.
+
+## Contact center, round 3 (070–072, Dec 2026)
+- **Fintex refused deliveries** (070): `events-ingest` records why a Fintex delivery
+  was refused (`trading_connections.rejected_count / last_rejected_at /
+  last_rejection {reason: mismatch|stale_timestamp|missing_signature, event_type,
+  delivery_id, endpoint}`); the connection card shows the reason and recovery steps
+  (copy the current whsec_, save, redeliver failed deliveries from Fintex — a 401 is
+  final for Fintex, it does not retry). `signing_secret` may hold several whsec_
+  separated by spaces (two Fintex connections, or a rotation); managers see
+  `whsec_…last4` fingerprints only.
+- **Call results** (071): list per workspace in `workspace_settings.call_dispositions`
+  (`org_call_dispositions(org)`, default `default_call_dispositions()` — same list as
+  `src/lib/dispositionsData.ts`), edited by owner/admin with `set_call_dispositions()`.
+  `log_call_outcome()` stores the result on the call activity (`metadata.disposition`),
+  or creates a call activity for a call made outside Atlas (record must be visible via
+  contacts_v/leads_v), optional call-back task, `dnc` → `custom_fields.do_not_call`,
+  agent back to available. UI: `src/components/CallOutcome.tsx` (modal after a
+  click-to-call, "Noter un appel" button, `DispositionBadge`), Workspace editor,
+  contact-center breakdown. Demo client implements the three RPCs.
+- **Dialer webhooks** (072): edge function `telephony-webhook` (verify_jwt=false),
+  `POST ?c=<telephony connection id>&t=<token>`; token from `telephony-connector`
+  action `webhook` (kept in connector_secrets.webhook_token, "rotate" replaces it;
+  Voiso may send it in its `secret` field instead). Adapters: Voiso documented events
+  (`{outbound|inbound|dialer}.call.{answered|hangup|ended}`, `agent.status.update`),
+  3CX CRM-template call journaling (CallType/Number/Agent/Duration/…; 3CX has no agent
+  state webhook), generic Atlas format for the others (Squaretalk publishes no webhook
+  format). One activity per `metadata.call_id` (the click-to-call activity is completed),
+  talk time only, missed inbound → `customer_events.call_missed` (068 call-back task),
+  wrap-up code matching a call result becomes the result (never overwrites the agent's
+  choice), agents matched by `agent_map` extension then e-mail. Verified live.
+- **Custom fields**: types text, textarea, number, currency (+ ISO code, stored as a
+  number), date, checkbox, select, multiselect (array), url, email, phone; ListPage
+  form/import and `CustomFieldsCard` handle each.
