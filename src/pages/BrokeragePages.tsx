@@ -519,7 +519,7 @@ export function TraderProfilePage() {
           {tab === 'financial' && <FinancialTab tx={tx} positions={closed} currency={tp?.currency || cur} />}
           {tab === 'kyc' && <KycTab contactId={id} tp={tp} onChanged={load} />}
           {tab === 'calls' && <ActivityList contactId={id} types={['call']} empty={fr ? 'Aucun appel enregistré. Les appels passés depuis Atlas ou remontés par votre dialer apparaissent ici, avec leur enregistrement quand il existe.' : 'No call logged. Calls made from Atlas or reported by your dialer appear here, with their recording when there is one.'} action={<QuickCallButton phone={c.phone as string} name={name} record={{ table: 'contacts', id }} />} />}
-          {tab === 'whatsapp' && <ActivityList contactId={id} types={['whatsapp']} empty={fr ? 'Aucun message WhatsApp envoyé depuis Atlas pour ce trader.' : 'No WhatsApp message sent from Atlas for this trader.'} action={<QuickMessageButton phone={c.phone as string} name={name} record={{ table: 'contacts', id }} />} />}
+          {tab === 'whatsapp' && <ActivityList contactId={id} types={['whatsapp']} empty={fr ? 'Aucun message WhatsApp avec ce trader.' : 'No WhatsApp message with this trader.'} action={<div className="flex gap-1"><OpenWhatsApp contactId={id} /><QuickMessageButton phone={c.phone as string} name={name} record={{ table: 'contacts', id }} /></div>} />}
           {tab === 'emails' && <ActivityList contactId={id} types={['email']} empty={fr ? 'Aucun e-mail.' : 'No e-mail.'} action={<QuickEmailButton to={c.email as string} name={name} target={{ fk: 'contact_id', id }} />} />}
           {tab === 'notes' && <Timeline fk="contact_id" id={id} />}
           {tab === 'tasks' && <TasksCard relatedType="contact" id={id} />}
@@ -593,6 +593,32 @@ function FintexActions({ contactId }: { contactId: string }) {
         {res && <p className={`flex items-start gap-2 rounded-lg px-3 py-2 text-xs ${res.ok ? 'bg-success-50 text-success-700' : 'bg-error-50 text-error-700'}`}>{res.ok ? <CheckCircle2 size={14} className="mt-0.5 flex-none" /> : <AlertCircle size={14} className="mt-0.5 flex-none" />}{res.msg}</p>}
       </div>
     </section>
+  );
+}
+
+/** Opens (or creates) the trader's conversation in the WhatsApp inbox, on one of the org's numbers. */
+function OpenWhatsApp({ contactId }: { contactId: string }) {
+  const { language } = useAuth();
+  const fr = language === 'fr';
+  const navigate = useNavigate();
+  const [nums, setNums] = useState<{ id: string; label: string }[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => { supabase.from('whatsapp_numbers').select('id,label').eq('status', 'connected').then(({ data }) => setNums((data || []) as typeof nums)); }, []);
+  if (!nums.length) return null;
+  async function open(numberId: string) {
+    setBusy(true); setErr(null);
+    const { data: ex } = await supabase.from('wa_conversations').select('id').eq('contact_id', contactId).eq('number_id', numberId).maybeSingle();
+    if (ex) { navigate(`/app/whatsapp?c=${ex.id}`); return; }
+    const r = await callFunction<{ conversation_id: string }>('telephony-connector', { action: 'wa_start', contact_id: contactId, number_id: numberId });
+    setBusy(false);
+    if (r.ok && r.conversation_id) navigate(`/app/whatsapp?c=${r.conversation_id}`); else setErr(r.msg || 'Erreur');
+  }
+  return (
+    <span className="relative">
+      <button className="btn-secondary btn-sm" disabled={busy} onClick={() => open(nums[0].id)}>{busy ? <Loader2 size={13} className="animate-spin" /> : null}{fr ? 'Ouvrir dans la boîte WhatsApp' : 'Open in WhatsApp inbox'}</button>
+      {err && <span className="absolute end-0 top-full z-20 mt-1 w-64 rounded-lg bg-error-50 px-3 py-2 text-xs text-error-700 shadow-pop">{err}</span>}
+    </span>
   );
 }
 

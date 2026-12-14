@@ -491,7 +491,7 @@ export function WhatsAppNumbersPage() {
     <BrokerageGate>
       <div className="animate-fade-in space-y-6">
         <PageHeader title={fr ? 'Numéros WhatsApp' : 'WhatsApp numbers'}
-          subtitle={fr ? 'API officielle WhatsApp Cloud (Meta) uniquement. Plusieurs numéros par courtier, chacun rattachable à une équipe. Hors de la fenêtre de 24 h après le dernier message du client, Meta n’autorise que des modèles approuvés.' : 'Official WhatsApp Cloud API (Meta) only. Several numbers per brokerage, each can belong to a team. Outside the 24-hour window after the client’s last message, Meta only allows approved templates.'}
+          subtitle={fr ? 'API officielle WhatsApp Cloud (Meta) uniquement. Les messages reçus arrivent dans la Boîte WhatsApp. Plusieurs numéros par courtier, chacun rattachable à une équipe. Hors de la fenêtre de 24 h après le dernier message du client, Meta n’autorise que des modèles approuvés.' : 'Official WhatsApp Cloud API (Meta) only. Inbound messages land in the WhatsApp inbox. Several numbers per brokerage, each can belong to a team. Outside the 24-hour window after the client’s last message, Meta only allows approved templates.'}
           actions={data?.can_manage ? <button className="btn-primary btn-sm" onClick={() => setEditing('new')}><Plus size={14} /> {fr ? 'Ajouter un numéro' : 'Add a number'}</button> : undefined} />
         {err && <Result r={{ ok: false, msg: err }} />}
         {!data && !err ? <Loading /> : data && (
@@ -513,6 +513,14 @@ export function WhatsAppNumbersPage() {
                     {n.quality_rating ? ` · ${fr ? 'qualité Meta' : 'Meta quality'} ${String(n.quality_rating)}` : ''} · {fr ? 'testé' : 'tested'} {ago(n.last_test_at as string, fr)}
                   </p>
                   {n.last_error ? <p className="mt-1 text-xs text-error-600">{String(n.last_error)}</p> : null}
+                  {data.can_manage && n.verify_token ? (
+                    <div className="mt-3 space-y-1 rounded-lg bg-ink-50 p-2.5 text-xs text-ink-700">
+                      <p className="font-semibold">{fr ? 'Webhook à saisir dans Meta (application > WhatsApp > Configuration)' : 'Webhook to enter in Meta (app > WhatsApp > Configuration)'}</p>
+                      <div className="flex items-center gap-1"><span className="w-28 flex-none text-ink-500">{fr ? 'URL de rappel' : 'Callback URL'}</span><code className="min-w-0 flex-1 truncate">{WA_HOOK}</code><CopyBtn text={WA_HOOK} /></div>
+                      <div className="flex items-center gap-1"><span className="w-28 flex-none text-ink-500">{fr ? 'Jeton de vérif.' : 'Verify token'}</span><code className="min-w-0 flex-1 truncate">{String(n.verify_token)}</code><CopyBtn text={String(n.verify_token)} /></div>
+                      <p className="text-ink-500">{fr ? 'Abonnez le champ « messages ». Le secret de l’application Meta doit être enregistré (Réglages) : sans lui, Atlas refuse les messages entrants.' : 'Subscribe the “messages” field. The Meta app secret must be saved (Settings): without it Atlas refuses inbound messages.'} {(data.secrets_set[String(n.id)] || []).includes('app_secret') ? <span className="font-semibold text-success-700">✓ {fr ? 'secret enregistré' : 'secret saved'}</span> : <span className="font-semibold text-warning-700">{fr ? 'secret manquant' : 'secret missing'}</span>}</p>
+                    </div>
+                  ) : null}
                   {data.can_manage && (
                     <div className="mt-3 flex gap-2">
                       <button className="btn-secondary btn-sm" disabled={busy === n.id} onClick={() => test(n)}>{busy === n.id ? <Loader2 size={13} className="animate-spin" /> : <Plug size={13} />} {fr ? 'Vérifier auprès de Meta' : 'Verify with Meta'}</button>
@@ -526,21 +534,23 @@ export function WhatsAppNumbersPage() {
             </div>
           )
         )}
-        {editing && data && <WaModal n={editing === 'new' ? undefined : editing} teams={teams} tokenSet={editing !== 'new' ? (data.secrets_set[String(editing.id)] || []).includes('access_token') : false} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />}
+        {editing && data && <WaModal n={editing === 'new' ? undefined : editing} teams={teams} tokenSet={editing !== 'new' ? (data.secrets_set[String(editing.id)] || []).includes('access_token') : false} secretSet={editing !== 'new' ? (data.secrets_set[String(editing.id)] || []).includes('app_secret') : false} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />}
       </div>
     </BrokerageGate>
   );
 }
 
-function WaModal({ n, teams, tokenSet, onClose, onSaved }: { n?: Row; teams: { id: string; name: string }[]; tokenSet: boolean; onClose: () => void; onSaved: () => void }) {
+const WA_HOOK = `${import.meta.env.VITE_SUPABASE_URL || 'https://wmajotxkrbriudqrkuxr.supabase.co'}/functions/v1/whatsapp-webhook`;
+
+function WaModal({ n, teams, tokenSet, secretSet, onClose, onSaved }: { n?: Row; teams: { id: string; name: string }[]; tokenSet: boolean; secretSet?: boolean; onClose: () => void; onSaved: () => void }) {
   const { language } = useAuth();
   const fr = language === 'fr';
-  const [f, setF] = useState({ label: String(n?.label || 'WhatsApp'), phone_number_id: String(n?.phone_number_id || ''), waba_id: String(n?.waba_id || ''), team_id: String(n?.team_id || ''), token: '' });
+  const [f, setF] = useState({ label: String(n?.label || 'WhatsApp'), phone_number_id: String(n?.phone_number_id || ''), waba_id: String(n?.waba_id || ''), team_id: String(n?.team_id || ''), token: '', app_secret: '' });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   async function save() {
     setBusy(true); setErr(null);
-    const r = await callFunction<{ id: string }>('telephony-connector', { action: 'wa_save', id: n?.id, label: f.label, phone_number_id: f.phone_number_id, waba_id: f.waba_id, team_id: f.team_id || null, secret: f.token ? { access_token: f.token } : {} });
+    const r = await callFunction<{ id: string }>('telephony-connector', { action: 'wa_save', id: n?.id, label: f.label, phone_number_id: f.phone_number_id, waba_id: f.waba_id, team_id: f.team_id || null, secret: { ...(f.token ? { access_token: f.token } : {}), ...(f.app_secret ? { app_secret: f.app_secret } : {}) } });
     if (!r.ok) { setBusy(false); setErr(r.msg || 'Erreur'); return; }
     await callFunction('telephony-connector', { action: 'wa_test', id: r.id });
     setBusy(false); onSaved();
@@ -554,6 +564,7 @@ function WaModal({ n, teams, tokenSet, onClose, onSaved }: { n?: Row; teams: { i
           <label className="block text-sm font-medium text-ink-700">WABA ID<input className="input mt-1" inputMode="numeric" value={f.waba_id} onChange={(e) => setF({ ...f, waba_id: e.target.value.replace(/\D/g, '') })} /></label>
         </div>
         <label className="block text-sm font-medium text-ink-700">{fr ? 'Jeton d’accès' : 'Access token'}<input className="input mt-1" type="password" autoComplete="off" value={f.token} onChange={(e) => setF({ ...f, token: e.target.value })} placeholder={tokenSet ? (fr ? '•••• enregistré (laisser vide pour garder)' : '•••• saved (leave blank to keep)') : 'EAAG…'} /></label>
+        <label className="block text-sm font-medium text-ink-700">{fr ? 'Secret de l’application Meta' : 'Meta app secret'}<input className="input mt-1" type="password" autoComplete="off" value={f.app_secret} onChange={(e) => setF({ ...f, app_secret: e.target.value })} placeholder={secretSet ? (fr ? '•••• enregistré (laisser vide pour garder)' : '•••• saved (leave blank to keep)') : (fr ? 'Paramètres de l’app > Général > Clé secrète' : 'App settings > Basic > App secret')} /><span className="mt-0.5 block text-xs text-ink-500">{fr ? 'Sert à vérifier la signature des messages reçus (X-Hub-Signature-256).' : 'Used to verify the signature of inbound messages (X-Hub-Signature-256).'}</span></label>
         <label className="block text-sm font-medium text-ink-700">{fr ? 'Équipe qui utilise ce numéro' : 'Team using this number'}
           <select className="input mt-1" value={f.team_id} onChange={(e) => setF({ ...f, team_id: e.target.value })}><option value="">{fr ? 'Toute l’organisation' : 'Whole organization'}</option>{teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
         </label>

@@ -55,6 +55,51 @@ function Toggle({ checked, onChange, label, disabled }: { checked: boolean; onCh
 }
 
 
+/** Brokerage automations (migration 068): stored in workspace_settings.brokerage_rules. */
+function BrokerageRulesCard({ canEdit }: { canEdit: boolean }) {
+  const { language, organization, refreshOrg } = useAuth();
+  const fr = language === 'fr';
+  const saved = ((organization?.workspace_settings as Record<string, unknown> | undefined)?.brokerage_rules || {}) as Record<string, string>;
+  const [r, setR] = useState({ ftd_task: saved.ftd_task ?? 'on', withdrawal_alert: saved.withdrawal_alert ?? 'on', missed_call_task: saved.missed_call_task ?? 'on', margin_alert: saved.margin_alert ?? 'on', inactive_days: saved.inactive_days ?? '14' });
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
+  async function save() {
+    setBusy(true); setMsg(null);
+    const days = Math.max(0, Math.min(365, Number(r.inactive_days) || 0));
+    const { error } = await supabase.rpc('update_workspace_settings', { p_settings: { brokerage_rules: { ...r, inactive_days: String(days) } } });
+    await refreshOrg();
+    setBusy(false);
+    setMsg(error ? { ok: false, t: error.message } : { ok: true, t: fr ? 'Règles enregistrées.' : 'Rules saved.' });
+  }
+  const rows: [keyof typeof r, string, string][] = [
+    ['ftd_task', fr ? 'Premier dépôt (FTD)' : 'First deposit (FTD)', fr ? 'Tâche d’accueil pour l’agent de rétention (ou de vente) et information des managers.' : 'Welcome task for the retention (or sales) agent and a note to managers.'],
+    ['withdrawal_alert', fr ? 'Demande de retrait' : 'Withdrawal request', fr ? 'Notification au propriétaire, aux administrateurs, managers et finance. Le retrait se traite sur la plateforme.' : 'Notification to owner, admins, managers and finance. The withdrawal is handled on the platform.'],
+    ['missed_call_task', fr ? 'Appel manqué' : 'Missed call', fr ? 'Tâche « rappeler » pour l’agent du client (une par jour au plus).' : '“Call back” task for the client’s agent (at most one a day).'],
+    ['margin_alert', fr ? 'Appel de marge / stop-out' : 'Margin call / stop-out', fr ? 'Information de l’agent du client, sans pression commerciale.' : 'Information to the client’s agent, with no sales pressure.'],
+  ];
+  return (
+    <section className="card p-5">
+      <h2 className="card-title">{fr ? 'Automatisations courtage' : 'Brokerage automations'}</h2>
+      <p className="mt-1 text-sm text-ink-500">{fr ? 'Des tâches et des alertes pour vos équipes. Rien n’est envoyé automatiquement au client.' : 'Tasks and alerts for your teams. Nothing is sent to the client automatically.'}</p>
+      <div className="mt-4 space-y-3">
+        {rows.map(([k, t, d]) => (
+          <label key={k} className="flex items-start gap-3">
+            <input type="checkbox" className="mt-1" disabled={!canEdit} checked={r[k] === 'on'} onChange={(e) => setR({ ...r, [k]: e.target.checked ? 'on' : 'off' })} />
+            <span><span className="block text-sm font-medium text-ink-800">{t}</span><span className="block text-xs text-ink-500">{d}</span></span>
+          </label>
+        ))}
+        <label className="flex flex-wrap items-center gap-2 text-sm text-ink-800">
+          {fr ? 'Tâche de suivi après' : 'Follow-up task after'}
+          <input className="input h-8 w-20 text-sm" inputMode="numeric" disabled={!canEdit} value={r.inactive_days} onChange={(e) => setR({ ...r, inactive_days: e.target.value.replace(/\D/g, '').slice(0, 3) })} aria-label={fr ? 'Jours sans trade' : 'Days without trading'} />
+          {fr ? 'jours sans trade (0 = désactivé, vérifié chaque matin)' : 'days without trading (0 = off, checked every morning)'}
+        </label>
+      </div>
+      {canEdit && <button className="btn-primary btn-sm mt-4" disabled={busy} onClick={save}>{busy && <Loader2 size={14} className="animate-spin" />}{fr ? 'Enregistrer' : 'Save'}</button>}
+      {msg && <p className={`mt-2 text-sm ${msg.ok ? 'text-success-700' : 'text-error-600'}`}>{msg.t}</p>}
+    </section>
+  );
+}
+
 /** Company vs brokerage (migration 060): turns the brokerage suite on and installs its 10 role templates. */
 function BusinessTypeCard({ canEdit }: { canEdit: boolean }) {
   const { language, organization, refreshOrg } = useAuth();
@@ -167,6 +212,7 @@ export function WorkspaceSettingsPage() {
       {msg && <p className={`flex items-center gap-2 rounded-lg px-4 py-3 text-sm ${msg.ok ? 'bg-success-50 text-success-700' : 'bg-error-50 text-error-700'}`}>{msg.ok ? <CheckCircle2 size={15} /> : <AlertCircle size={15} />}{msg.text}</p>}
 
       <BusinessTypeCard canEdit={canEdit} />
+      {organization?.business_type === 'brokerage' && <BrokerageRulesCard canEdit={canEdit} />}
 
       <section className="card p-5">
         <h2 className="card-title flex items-center gap-2"><Briefcase size={16} /> {fr ? 'Votre secteur' : 'Your industry'}</h2>

@@ -51,3 +51,7 @@ verify_jwt = false
 # every other action checks the caller's session itself (auth.getUser).
 [functions.trading-connector]
 verify_jwt = false
+
+# Meta calls the WhatsApp webhook directly (signature X-Hub-Signature-256 checked in code).
+[functions.whatsapp-webhook]
+verify_jwt = false

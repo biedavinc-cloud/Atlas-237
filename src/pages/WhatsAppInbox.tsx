@@ -1,0 +1,265 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { ArrowLeft, Check, CheckCheck, Clock, Loader2, MessageCircle, Search, Send, UserPlus, XCircle, AlertCircle, FileText, RotateCcw } from 'lucide-react';
+import { supabase } from '@/lib/supabase';
+import { useAuth } from '@/context/AuthContext';
+import { callFunction } from '@/lib/functions';
+import { Modal } from '@/components/Modal';
+import { Avatar } from '@/components/Avatar';
+import { BrokerageGate, useTeamPeople, personName } from '@/pages/BrokeragePages';
+import { ago } from '@/lib/brokerage';
+
+/**
+ * WhatsApp inbox (official Cloud API, migration 067). Conversations are visible
+ * through RLS (managers: all; agents: theirs + unassigned of their team).
+ * Free text is only allowed within 24 h of the client's last message; outside,
+ * WhatsApp requires an approved template, picked from the WABA's list.
+ */
+interface Conv { id: string; number_id: string; wa_id: string; contact_id: string | null; profile_name: string | null; assigned_to: string | null; status: string; last_inbound_at: string | null; last_message_at: string | null; last_preview: string | null; unread: number }
+interface Msg { id: string; direction: string; type: string; body: string | null; template: string | null; status: string; error: string | null; sent_by: string | null; created_at: string }
+interface Tpl { name: string; language: string; category: string; text: string; params: number }
+
+const WINDOW = 24 * 3600_000;
+
+export function WhatsAppInboxPage() {
+  const { language, profile } = useAuth();
+  const fr = language === 'fr';
+  const people = useTeamPeople();
+  const [params, setParams] = useSearchParams();
+  const [convs, setConvs] = useState<Conv[]>([]);
+  const [numbers, setNumbers] = useState<{ id: string; label: string; display_number: string | null }[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [filter, setFilter] = useState<'mine' | 'unassigned' | 'all' | 'closed'>('all');
+  const [q, setQ] = useState('');
+  const active = params.get('c');
+  const lead = ['owner', 'admin', 'manager', 'qc'].includes(profile?.role || '');
+
+  const load = useCallback(async () => {
+    const [{ data }, { data: nums }] = await Promise.all([
+      supabase.from('wa_conversations').select('id,number_id,wa_id,contact_id,profile_name,assigned_to,status,last_inbound_at,last_message_at,last_preview,unread').order('last_message_at', { ascending: false, nullsFirst: false }).limit(500),
+      supabase.from('whatsapp_numbers').select('id,label,display_number'),
+    ]);
+    setConvs((data || []) as Conv[]); setNumbers((nums || []) as typeof numbers); setLoading(false);
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const ch = supabase.channel('wa-inbox').on('postgres_changes', { event: '*', schema: 'public', table: 'wa_conversations' }, () => { clearTimeout(t); t = setTimeout(load, 400); }).subscribe();
+    return () => { clearTimeout(t); supabase.removeChannel?.(ch); };
+  }, [load]);
+
+  const shown = useMemo(() => convs.filter((c) => {
+    if (filter === 'closed' ? c.status !== 'closed' : c.status === 'closed') return false;
+    if (filter === 'mine' && c.assigned_to !== profile?.id) return false;
+    if (filter === 'unassigned' && c.assigned_to) return false;
+    if (q.trim()) { const s = q.toLowerCase(); return (c.profile_name || '').toLowerCase().includes(s) || c.wa_id.includes(s.replace(/\D/g, '') || '§') || (c.last_preview || '').toLowerCase().includes(s); }
+    return true;
+  }), [convs, filter, q, profile?.id]);
+  const conv = convs.find((c) => c.id === active) || null;
+  const counts = { mine: convs.filter((c) => c.status !== 'closed' && c.assigned_to === profile?.id).length, unassigned: convs.filter((c) => c.status !== 'closed' && !c.assigned_to).length };
+
+  return (
+    <BrokerageGate>
+      <div className="animate-fade-in">
+        <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h1 className="text-2xl font-bold text-ink-900">{fr ? 'Boîte WhatsApp' : 'WhatsApp inbox'}</h1>
+            <p className="text-sm text-ink-500">{fr ? 'API officielle WhatsApp Cloud. Réponse libre pendant 24 h après le dernier message du client, modèle approuvé ensuite.' : 'Official WhatsApp Cloud API. Free replies within 24 h of the client’s last message, approved template after that.'}</p>
+          </div>
+          {lead && <Link to="/app/whatsapp-numbers" className="btn-secondary btn-sm">{fr ? 'Numéros WhatsApp' : 'WhatsApp numbers'}</Link>}
+        </div>
+        {!loading && numbers.length === 0 ? (
+          <div className="card p-8 text-center text-sm text-ink-600"><MessageCircle size={24} className="mx-auto mb-2 text-ink-300" />{fr ? 'Aucun numéro WhatsApp connecté. Un administrateur l’ajoute dans Numéros WhatsApp, puis renseigne le webhook dans Meta.' : 'No WhatsApp number connected. An admin adds it in WhatsApp numbers, then sets the webhook in Meta.'}</div>
+        ) : (
+          <div className="card grid h-[calc(100vh-13rem)] min-h-[480px] overflow-hidden md:grid-cols-[320px_1fr]">
+            <aside className={`flex min-h-0 flex-col border-e border-ink-100 ${conv ? 'hidden md:flex' : 'flex'}`}>
+              <div className="space-y-2 border-b border-ink-100 p-3">
+                <div className="relative"><Search size={14} className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-ink-400" /><input className="input h-9 ps-8 text-sm" placeholder={fr ? 'Nom, numéro, message…' : 'Name, number, message…'} value={q} onChange={(e) => setQ(e.target.value)} aria-label={fr ? 'Rechercher' : 'Search'} /></div>
+                <div className="flex gap-1 overflow-x-auto text-xs" role="tablist">
+                  {([['all', fr ? 'Ouvertes' : 'Open'], ['mine', `${fr ? 'Les miennes' : 'Mine'} ${counts.mine ? `· ${counts.mine}` : ''}`], ['unassigned', `${fr ? 'Non assignées' : 'Unassigned'} ${counts.unassigned ? `· ${counts.unassigned}` : ''}`], ['closed', fr ? 'Fermées' : 'Closed']] as const).map(([k, l]) => (
+                    <button key={k} role="tab" aria-selected={filter === k} onClick={() => setFilter(k)} className={`whitespace-nowrap rounded-full px-3 py-1 font-semibold ${filter === k ? 'bg-ink-900 text-white' : 'bg-ink-50 text-ink-600 hover:bg-ink-100'}`}>{l}</button>
+                  ))}
+                </div>
+              </div>
+              <ul className="min-h-0 flex-1 divide-y divide-ink-50 overflow-y-auto">
+                {loading && <li className="p-6 text-center"><Loader2 size={18} className="mx-auto animate-spin text-ink-400" /></li>}
+                {!loading && shown.length === 0 && <li className="p-6 text-center text-sm text-ink-500">{fr ? 'Aucune conversation.' : 'No conversation.'}</li>}
+                {shown.map((c) => {
+                  const open = c.last_inbound_at && Date.now() - Date.parse(c.last_inbound_at) < WINDOW;
+                  return (
+                    <li key={c.id}>
+                      <button onClick={() => setParams({ c: c.id })} className={`flex w-full gap-3 px-3 py-3 text-start hover:bg-ink-50 ${active === c.id ? 'bg-primary-50/60' : ''}`}>
+                        <Avatar name={c.profile_name || c.wa_id} size={36} className="bg-success-600" />
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-center justify-between gap-2">
+                            <span className={`truncate text-sm ${c.unread ? 'font-bold text-ink-900' : 'font-semibold text-ink-800'}`}>{c.profile_name || `+${c.wa_id}`}</span>
+                            <span className="flex-none text-[11px] text-ink-400">{c.last_message_at ? ago(c.last_message_at, fr) : ''}</span>
+                          </span>
+                          <span className="mt-0.5 flex items-center gap-1.5">
+                            <span className={`truncate text-xs ${c.unread ? 'text-ink-800' : 'text-ink-500'}`}>{c.last_preview || '—'}</span>
+                            {c.unread > 0 && <span className="ms-auto flex-none rounded-full bg-success-600 px-1.5 text-[10px] font-bold leading-4 text-white">{c.unread}</span>}
+                          </span>
+                          <span className="mt-0.5 flex items-center gap-2 text-[11px] text-ink-400">
+                            <span className={`h-1.5 w-1.5 rounded-full ${open ? 'bg-success-500' : 'bg-ink-300'}`} aria-hidden />{open ? (fr ? 'fenêtre 24 h ouverte' : '24 h window open') : (fr ? 'modèle requis' : 'template required')}
+                            {c.assigned_to ? <span className="truncate">· {personName(people.find((p) => p.id === c.assigned_to))}</span> : <span>· {fr ? 'non assignée' : 'unassigned'}</span>}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </aside>
+            <section className={`min-h-0 ${conv ? 'flex' : 'hidden md:flex'} flex-col`}>
+              {conv ? <Thread key={conv.id} conv={conv} people={people} lead={lead} onBack={() => setParams({})} onChanged={load} numberLabel={numbers.find((n) => n.id === conv.number_id)?.label || ''} /> : (
+                <div className="m-auto p-8 text-center text-sm text-ink-500"><MessageCircle size={28} className="mx-auto mb-2 text-ink-300" />{fr ? 'Choisissez une conversation.' : 'Pick a conversation.'}</div>
+              )}
+            </section>
+          </div>
+        )}
+      </div>
+    </BrokerageGate>
+  );
+}
+
+function Thread({ conv, people, lead, onBack, onChanged, numberLabel }: { conv: Conv; people: ReturnType<typeof useTeamPeople>; lead: boolean; onBack: () => void; onChanged: () => void; numberLabel: string }) {
+  const { language, profile } = useAuth();
+  const fr = language === 'fr';
+  const [msgs, setMsgs] = useState<Msg[]>([]);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [tplOpen, setTplOpen] = useState(false);
+  const bottom = useRef<HTMLDivElement>(null);
+  const windowOpen = Boolean(conv.last_inbound_at && Date.now() - Date.parse(conv.last_inbound_at) < WINDOW);
+  const left = conv.last_inbound_at ? WINDOW - (Date.now() - Date.parse(conv.last_inbound_at)) : 0;
+
+  const load = useCallback(async () => {
+    const { data } = await supabase.from('wa_messages').select('id,direction,type,body,template,status,error,sent_by,created_at').eq('conversation_id', conv.id).order('created_at').limit(500);
+    setMsgs((data || []) as Msg[]);
+    setTimeout(() => bottom.current?.scrollIntoView({ block: 'end' }), 30);
+  }, [conv.id]);
+  useEffect(() => { load(); if (conv.unread) callFunction('telephony-connector', { action: 'wa_read', conversation_id: conv.id }).then(onChanged); }, [load]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const ch = supabase.channel(`wa-thread-${conv.id}`).on('postgres_changes', { event: '*', schema: 'public', table: 'wa_messages', filter: `conversation_id=eq.${conv.id}` }, () => load()).subscribe();
+    return () => { supabase.removeChannel?.(ch); };
+  }, [conv.id, load]);
+
+  async function send() {
+    if (!text.trim()) return;
+    setBusy(true); setErr(null);
+    const r = await callFunction<{ window_closed?: boolean }>('telephony-connector', { action: 'wa_send', conversation_id: conv.id, text });
+    setBusy(false);
+    if (!r.ok) { setErr(r.msg || 'Erreur'); if (r.window_closed) setTplOpen(true); return; }
+    setText(''); load(); onChanged();
+  }
+  async function act(action: string, extra: Record<string, unknown> = {}) {
+    setErr(null);
+    const r = await callFunction('telephony-connector', { action, conversation_id: conv.id, ...extra });
+    if (!r.ok) setErr(r.msg || 'Erreur'); else onChanged();
+  }
+
+  return (
+    <>
+      <header className="flex flex-wrap items-center gap-2 border-b border-ink-100 p-3">
+        <button className="btn-icon md:hidden" onClick={onBack} aria-label={fr ? 'Retour' : 'Back'}><ArrowLeft size={16} /></button>
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-semibold text-ink-900">{conv.profile_name || `+${conv.wa_id}`}</p>
+          <p className="truncate text-xs text-ink-500">+{conv.wa_id} · {numberLabel}{conv.contact_id ? <> · <Link to={`/app/traders/${conv.contact_id}`} className="font-semibold text-primary-700 hover:underline">{fr ? 'fiche' : 'record'}</Link></> : null}</p>
+        </div>
+        {lead ? (
+          <select className="input h-8 w-auto text-xs" value={conv.assigned_to || ''} onChange={(e) => act('wa_assign', { user_id: e.target.value || null })} aria-label={fr ? 'Assigner' : 'Assign'}>
+            <option value="">{fr ? 'Non assignée' : 'Unassigned'}</option>
+            {people.map((p) => <option key={p.id} value={p.id}>{personName(p)}</option>)}
+          </select>
+        ) : !conv.assigned_to ? (
+          <button className="btn-secondary btn-sm" onClick={() => act('wa_assign', { user_id: profile?.id })}><UserPlus size={13} /> {fr ? 'Prendre' : 'Take'}</button>
+        ) : null}
+        <button className="btn-secondary btn-sm" onClick={() => act('wa_status', { status: conv.status === 'closed' ? 'open' : 'closed' })}>{conv.status === 'closed' ? <><RotateCcw size={13} /> {fr ? 'Rouvrir' : 'Reopen'}</> : <><XCircle size={13} /> {fr ? 'Fermer' : 'Close'}</>}</button>
+      </header>
+      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto bg-ink-50/50 p-4">
+        {msgs.length === 0 && <p className="py-8 text-center text-sm text-ink-500">{fr ? 'Pas encore de message.' : 'No message yet.'}</p>}
+        {msgs.map((m) => {
+          const out = m.direction === 'outbound';
+          return (
+            <div key={m.id} className={`flex ${out ? 'justify-end' : 'justify-start'}`}>
+              <div className={`max-w-[80%] rounded-2xl px-3 py-2 text-sm shadow-card ${out ? 'rounded-ee-sm bg-success-50 text-ink-900' : 'rounded-es-sm bg-white text-ink-900'}`}>
+                {m.template && <p className="mb-0.5 flex items-center gap-1 text-[11px] font-semibold text-success-700"><FileText size={11} /> {m.template}</p>}
+                {m.body ? <p className="whitespace-pre-wrap break-words">{m.body}</p> : <p className="italic text-ink-500">[{m.type}]</p>}
+                <p className="mt-1 flex items-center justify-end gap-1 text-[10px] text-ink-400">
+                  {out && m.sent_by ? <span>{personName(people.find((p) => p.id === m.sent_by))} ·</span> : null}
+                  {new Date(m.created_at).toLocaleString(language, { dateStyle: 'short', timeStyle: 'short' })}
+                  {out && (m.status === 'read' ? <CheckCheck size={12} className="text-primary-600" aria-label={fr ? 'Lu' : 'Read'} /> : m.status === 'delivered' ? <CheckCheck size={12} aria-label={fr ? 'Distribué' : 'Delivered'} /> : m.status === 'sent' ? <Check size={12} aria-label={fr ? 'Envoyé' : 'Sent'} /> : m.status === 'failed' ? <AlertCircle size={12} className="text-error-600" aria-label={fr ? 'Échec' : 'Failed'} /> : <Clock size={12} />)}
+                </p>
+                {m.status === 'failed' && m.error && <p className="mt-0.5 text-[11px] text-error-600">{m.error}</p>}
+              </div>
+            </div>
+          );
+        })}
+        <div ref={bottom} />
+      </div>
+      <footer className="border-t border-ink-100 p-3">
+        <p className={`mb-2 flex items-center gap-1.5 text-xs ${windowOpen ? 'text-success-700' : 'text-warning-700'}`}><Clock size={12} />{windowOpen ? (fr ? `Fenêtre de 24 h ouverte encore ${Math.max(1, Math.floor(left / 3600_000))} h` : `24 h window open for ${Math.max(1, Math.floor(left / 3600_000))} more h`) : (fr ? 'Fenêtre de 24 h fermée : seul un modèle approuvé peut être envoyé.' : '24 h window closed: only an approved template can be sent.')}</p>
+        {err && <p className="mb-2 rounded-lg bg-error-50 px-3 py-2 text-xs text-error-700">{err}</p>}
+        <div className="flex items-end gap-2">
+          <button className="btn-secondary btn-sm" onClick={() => setTplOpen(true)} title={fr ? 'Envoyer un modèle' : 'Send a template'}><FileText size={14} /> <span className="hidden sm:inline">{fr ? 'Modèle' : 'Template'}</span></button>
+          <textarea className="input min-h-[42px] flex-1 resize-none text-sm" rows={1} disabled={!windowOpen} value={text} maxLength={4096}
+            placeholder={windowOpen ? (fr ? 'Votre réponse… (Entrée pour envoyer, Maj+Entrée pour une ligne)' : 'Your reply… (Enter to send, Shift+Enter for a new line)') : (fr ? 'Utilisez un modèle' : 'Use a template')}
+            onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} aria-label={fr ? 'Message' : 'Message'} />
+          <button className="btn-primary btn-sm" disabled={busy || !windowOpen || !text.trim()} onClick={send} aria-label={fr ? 'Envoyer' : 'Send'}>{busy ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}</button>
+        </div>
+      </footer>
+      {tplOpen && <TemplateModal conv={conv} onClose={() => setTplOpen(false)} onSent={() => { setTplOpen(false); load(); onChanged(); }} />}
+    </>
+  );
+}
+
+function TemplateModal({ conv, onClose, onSent }: { conv: Conv; onClose: () => void; onSent: () => void }) {
+  const { language } = useAuth();
+  const fr = language === 'fr';
+  const [tpls, setTpls] = useState<Tpl[] | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [pick, setPick] = useState<Tpl | null>(null);
+  const [vals, setVals] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    callFunction<{ templates: Tpl[] }>('telephony-connector', { action: 'wa_templates', number_id: conv.number_id }).then((r) => { setTpls(r.templates || []); if (!r.ok) setMsg(r.msg || null); });
+  }, [conv.number_id]);
+  const previewText = pick ? pick.text.replace(/\{\{(\d+)\}\}/g, (_, i) => vals[Number(i) - 1] || `{{${i}}}`) : '';
+  async function send() {
+    if (!pick) return;
+    setBusy(true); setMsg(null);
+    const r = await callFunction('telephony-connector', { action: 'wa_send_template', conversation_id: conv.id, template: pick.name, language: pick.language, params: vals.slice(0, pick.params), preview: previewText });
+    setBusy(false);
+    if (!r.ok) { setMsg(r.msg || 'Erreur'); return; }
+    onSent();
+  }
+  return (
+    <Modal open onClose={onClose} title={fr ? 'Envoyer un modèle approuvé' : 'Send an approved template'} description={fr ? 'Modèles approuvés par Meta pour ce compte WhatsApp Business.' : 'Templates approved by Meta for this WhatsApp Business account.'}>
+      {tpls === null ? <Loader2 size={18} className="mx-auto animate-spin text-ink-400" /> : (
+        <div className="space-y-3">
+          {tpls.length === 0 && <p className="text-sm text-ink-500">{msg || (fr ? 'Aucun modèle approuvé : créez-en un dans le gestionnaire WhatsApp de Meta.' : 'No approved template: create one in Meta’s WhatsApp Manager.')}</p>}
+          {tpls.length > 0 && (
+            <select className="input" value={pick ? `${pick.name}|${pick.language}` : ''} onChange={(e) => { const t = tpls.find((x) => `${x.name}|${x.language}` === e.target.value) || null; setPick(t); setVals(Array.from({ length: t?.params || 0 }, () => '')); }} aria-label={fr ? 'Modèle' : 'Template'}>
+              <option value="">{fr ? 'Choisir un modèle' : 'Pick a template'}</option>
+              {tpls.map((t) => <option key={`${t.name}|${t.language}`} value={`${t.name}|${t.language}`}>{t.name} · {t.language} · {t.category}</option>)}
+            </select>
+          )}
+          {pick && (
+            <>
+              {Array.from({ length: pick.params }, (_, i) => (
+                <label key={i} className="block text-sm font-medium text-ink-700">{`{{${i + 1}}}`}<input className="input mt-1" value={vals[i] || ''} onChange={(e) => setVals((v) => { const n = [...v]; n[i] = e.target.value; return n; })} /></label>
+              ))}
+              <p className="whitespace-pre-wrap rounded-lg bg-success-50 p-3 text-sm text-ink-800">{previewText}</p>
+            </>
+          )}
+          {msg && tpls.length > 0 && <p className="text-sm text-error-600">{msg}</p>}
+          <div className="flex justify-end gap-2">
+            <button className="btn-secondary btn-sm" onClick={onClose}>{fr ? 'Annuler' : 'Cancel'}</button>
+            <button className="btn-primary btn-sm" disabled={!pick || busy || vals.slice(0, pick.params).some((v) => !v.trim())} onClick={send}>{busy && <Loader2 size={14} className="animate-spin" />}{fr ? 'Envoyer le modèle' : 'Send template'}</button>
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}

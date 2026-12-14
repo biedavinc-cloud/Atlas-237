@@ -226,8 +226,123 @@ Deno.serve(async (req) => {
     const dialers = (conns || []).filter((c: Row) => P[String(c.provider)]?.dial && ["connected", "configured"].includes(String(c.status)))
       .map((c: Row) => ({ id: c.id, label: c.label, provider: c.provider, my_extension: (((c.config || {}) as Row).agent_map as Row | undefined)?.[u.user!.id] ?? null }));
     const safeConns = manage ? conns || [] : (conns || []).map((c: Row) => ({ ...c, config: { ...((c.config || {}) as Row), agent_map: undefined } }));
-    return json({ ok: true, connections: safeConns, whatsapp: wa || [], secrets_set: manage ? set : {}, providers: testable, dialers, can_manage: manage });
+    const safeWa = manage ? wa || [] : (wa || []).map((n: Row) => ({ ...n, verify_token: undefined }));
+    return json({ ok: true, connections: safeConns, whatsapp: safeWa, secrets_set: manage ? set : {}, providers: testable, dialers, can_manage: manage });
   }
+  /* ── WhatsApp inbox (members; visibility = can_see_wa_conversation through the caller's RLS) ── */
+  if (action.startsWith("wa_") && !["wa_save", "wa_test", "wa_delete"].includes(action)) {
+    const loadConv = async (id: unknown) => {
+      const { data: seen } = await userClient.from("wa_conversations").select("id").eq("id", String(id || "")).maybeSingle();
+      if (!seen) return null;
+      const { data } = await db.from("wa_conversations").select("*").eq("id", seen.id).eq("org_id", org).maybeSingle();
+      return data as Row | null;
+    };
+    const numberCreds = async (numberId: unknown) => {
+      const { data: n } = await db.from("whatsapp_numbers").select("id, phone_number_id, waba_id, status, label").eq("id", String(numberId || "")).eq("org_id", org).maybeSingle();
+      const { data: s } = n ? await db.from("connector_secrets").select("secret").eq("kind", "whatsapp").eq("connection_id", n.id).maybeSingle() : { data: null };
+      return { n, token: String(((s?.secret || {}) as Row).access_token || "") };
+    };
+    const graphSend = async (phoneNumberId: string, token: string, payload: Row) => {
+      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 15_000);
+      try {
+        const r = await fetch(`${GRAPH}/${encodeURIComponent(phoneNumberId)}/messages`, { method: "POST", signal: ctl.signal, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify({ messaging_product: "whatsapp", recipient_type: "individual", ...payload }) });
+        const j = await r.json().catch(() => ({})) as Row;
+        const id = String((((j.messages as Row[]) || [])[0] || {}).id || "");
+        return r.ok && id ? { ok: true, id } : { ok: false, msg: String(((j.error || {}) as Row).message || `HTTP ${r.status}`).slice(0, 300) };
+      } finally { clearTimeout(t); }
+    };
+    const record = async (conv: Row, out: Row) => {
+      const now = new Date().toISOString();
+      await db.from("wa_messages").insert({ org_id: org, conversation_id: conv.id, direction: "outbound", sent_by: u.user!.id, created_at: now, ...out });
+      await db.from("wa_conversations").update({ last_message_at: now, last_preview: String(out.body || out.template || "").slice(0, 140), assigned_to: conv.assigned_to ?? u.user!.id, status: "open", updated_at: now }).eq("id", conv.id).eq("org_id", org);
+      if (conv.contact_id && out.status !== "failed") {
+        await db.from("activities").insert({ org_id: org, contact_id: conv.contact_id, user_id: u.user!.id, type: "whatsapp", title: out.template ? `Modèle WhatsApp « ${out.template} »` : "WhatsApp envoyé", description: String(out.body || "").slice(0, 4000) || null, status: "completed", completed_at: now, performed_by: "user", metadata: { provider: "whatsapp_cloud", direction: "outbound", wa_message_id: out.wa_message_id ?? null, conversation_id: conv.id } });
+      }
+    };
+
+    if (action === "wa_send") {
+      const conv = await loadConv(body.conversation_id);
+      if (!conv) return json({ ok: false, msg: "Conversation introuvable." }, 404);
+      const text = String(body.text || "").trim().slice(0, 4096);
+      if (!text) return json({ ok: false, msg: "Message vide." }, 400);
+      const open = conv.last_inbound_at && Date.now() - Date.parse(String(conv.last_inbound_at)) < 24 * 3600_000;
+      if (!open) return json({ ok: false, window_closed: true, msg: "Plus de 24 h depuis le dernier message du client : WhatsApp n’autorise qu’un modèle approuvé." });
+      const { n, token } = await numberCreds(conv.number_id);
+      if (!n || !token) return json({ ok: false, msg: "Numéro WhatsApp sans jeton d’accès." });
+      const r = await graphSend(String(n.phone_number_id), token, { to: conv.wa_id, type: "text", text: { preview_url: true, body: text } });
+      await record(conv, { type: "text", body: text, wa_message_id: r.ok ? r.id : null, status: r.ok ? "sent" : "failed", error: r.ok ? null : r.msg });
+      return json({ ok: r.ok, msg: r.ok ? "Envoyé." : `Meta a refusé : ${r.msg}` });
+    }
+
+    if (action === "wa_templates") {
+      const { n, token } = await numberCreds(body.number_id);
+      if (!n?.waba_id || !token) return json({ ok: false, msg: "Renseignez le WABA ID et le jeton du numéro.", templates: [] });
+      const r = await get(`${GRAPH}/${encodeURIComponent(String(n.waba_id))}/message_templates?status=APPROVED&limit=200&fields=name,language,category,components`, { Authorization: `Bearer ${token}` });
+      let j: Row = {}; try { j = JSON.parse(r.text); } catch { /* */ }
+      if (r.status !== 200) return json({ ok: false, msg: `Meta : ${String(((j.error || {}) as Row).message || r.status)}`, templates: [] });
+      const templates = ((j.data as Row[]) || []).map((t) => {
+        const bodyC = ((t.components as Row[]) || []).find((c) => c.type === "BODY") as Row | undefined;
+        const text = String(bodyC?.text || "");
+        const params = new Set((text.match(/\{\{\d+\}\}/g) || [])).size;
+        return { name: t.name, language: t.language, category: t.category, text, params };
+      });
+      return json({ ok: true, templates });
+    }
+
+    if (action === "wa_send_template") {
+      const conv = await loadConv(body.conversation_id);
+      if (!conv) return json({ ok: false, msg: "Conversation introuvable." }, 404);
+      const name = String(body.template || ""); const lang = String(body.language || "");
+      if (!/^[a-z0-9_]{1,512}$/.test(name) || !/^[a-zA-Z_]{2,10}$/.test(lang)) return json({ ok: false, msg: "Modèle invalide." }, 400);
+      const params = (Array.isArray(body.params) ? body.params : []).map((x) => String(x).slice(0, 1000)).slice(0, 20);
+      const { n, token } = await numberCreds(conv.number_id);
+      if (!n || !token) return json({ ok: false, msg: "Numéro WhatsApp sans jeton d’accès." });
+      const tpl: Row = { name, language: { code: lang } };
+      if (params.length) tpl.components = [{ type: "body", parameters: params.map((text) => ({ type: "text", text })) }];
+      const r = await graphSend(String(n.phone_number_id), token, { to: conv.wa_id, type: "template", template: tpl });
+      const shown = String(body.preview || "").slice(0, 4096) || null;
+      await record(conv, { type: "template", template: name, body: shown, wa_message_id: r.ok ? r.id : null, status: r.ok ? "sent" : "failed", error: r.ok ? null : r.msg });
+      return json({ ok: r.ok, msg: r.ok ? "Modèle envoyé." : `Meta a refusé : ${r.msg}` });
+    }
+
+    if (action === "wa_start") {
+      // open (or reuse) a conversation with a contact the caller can see; the first message must be a template
+      const { data: visible } = await userClient.from("contacts_v").select("id").eq("id", String(body.contact_id || "")).maybeSingle();
+      if (!visible) return json({ ok: false, msg: "Fiche introuvable ou hors de votre portefeuille." }, 404);
+      const { data: c } = await db.from("contacts").select("id, phone, whatsapp, first_name, last_name").eq("id", visible.id).eq("org_id", org).maybeSingle();
+      const digits = String(c?.whatsapp || c?.phone || "").replace(/\D/g, "");
+      if (digits.length < 8) return json({ ok: false, msg: "Numéro international complet requis sur la fiche (indicatif pays inclus)." });
+      const { n } = await numberCreds(body.number_id);
+      if (!n) return json({ ok: false, msg: "Choisissez un numéro WhatsApp." }, 400);
+      const { data: ex } = await db.from("wa_conversations").select("id").eq("number_id", n.id).eq("wa_id", digits).maybeSingle();
+      if (ex) return json({ ok: true, conversation_id: ex.id });
+      const { data: created, error } = await db.from("wa_conversations").insert({ org_id: org, number_id: n.id, wa_id: digits, contact_id: c!.id, profile_name: `${c?.first_name || ""} ${c?.last_name || ""}`.trim() || null, assigned_to: u.user.id }).select("id").single();
+      if (error) return json({ ok: false, msg: error.message }, 400);
+      return json({ ok: true, conversation_id: created.id });
+    }
+
+    const conv = await loadConv(body.conversation_id);
+    if (!conv) return json({ ok: false, msg: "Conversation introuvable." }, 404);
+    const isLead = ["owner", "admin", "manager", "qc"].includes(me.role);
+    if (action === "wa_read") { await db.from("wa_conversations").update({ unread: 0 }).eq("id", conv.id); return json({ ok: true }); }
+    if (action === "wa_status") {
+      const st = body.status === "closed" ? "closed" : "open";
+      await db.from("wa_conversations").update({ status: st, updated_at: new Date().toISOString() }).eq("id", conv.id);
+      return json({ ok: true });
+    }
+    if (action === "wa_assign") {
+      const to = body.user_id ? String(body.user_id) : null;
+      // an agent can take an unassigned conversation for themselves; reassigning is for leads
+      if (!isLead && !(to === u.user.id && !conv.assigned_to)) return json({ ok: false, msg: "Seuls les managers réaffectent une conversation." }, 403);
+      if (to) { const { data: m } = await db.from("profiles").select("id").eq("id", to).eq("org_id", org).maybeSingle(); if (!m) return json({ ok: false, msg: "Membre inconnu." }, 400); }
+      await db.from("wa_conversations").update({ assigned_to: to, updated_at: new Date().toISOString() }).eq("id", conv.id);
+      await audit("update", "wa_conversation", String(conv.id), String(conv.wa_id), { assigned_to: to });
+      if (to && to !== u.user.id) await db.from("notifications").insert({ org_id: org, user_id: to, type: "info", title: "Conversation WhatsApp assignée", message: String(conv.profile_name || `+${conv.wa_id}`), link: `/app/whatsapp?c=${conv.id}` });
+      return json({ ok: true });
+    }
+    return json({ ok: false, msg: "Unknown action" }, 400);
+  }
+
   if (action === "dial") {
     // Any member can call a contact or lead they can see, from their own extension.
     const table = body.lead_id ? "leads" : "contacts";
@@ -331,7 +446,8 @@ Deno.serve(async (req) => {
   if (action === "wa_save") {
     const phoneNumberId = String(body.phone_number_id || "").trim();
     if (!/^\d{5,25}$/.test(phoneNumberId)) return json({ ok: false, msg: "Phone number ID invalide (chiffres, visible dans Meta > WhatsApp > Configuration de l’API)." }, 400);
-    const row = { org_id: org, label: String(body.label || "WhatsApp").slice(0, 80), phone_number_id: phoneNumberId, waba_id: body.waba_id ? String(body.waba_id).slice(0, 40) : null, team_id: body.team_id ? String(body.team_id) : null, updated_at: new Date().toISOString() };
+    const row: Row = { org_id: org, label: String(body.label || "WhatsApp").slice(0, 80), phone_number_id: phoneNumberId, waba_id: body.waba_id ? String(body.waba_id).slice(0, 40) : null, team_id: body.team_id ? String(body.team_id) : null, updated_at: new Date().toISOString() };
+    if (!body.id) row.verify_token = `atlas_wv_${Array.from(crypto.getRandomValues(new Uint8Array(18)), (b) => b.toString(16).padStart(2, "0")).join("")}`;
     let id = body.id ? String(body.id) : "";
     if (id) await db.from("whatsapp_numbers").update(row).eq("id", id).eq("org_id", org);
     else {
@@ -340,7 +456,9 @@ Deno.serve(async (req) => {
       id = data.id;
     }
     const changed = await saveSecret("whatsapp", id, ["access_token", "app_secret"]);
-    await audit(body.id ? "update" : "create", "whatsapp_number", id, row.label, { secret_fields_changed: changed });
+    const { data: vt } = await db.from("whatsapp_numbers").select("verify_token").eq("id", id).maybeSingle();
+    if (!vt?.verify_token) await db.from("whatsapp_numbers").update({ verify_token: `atlas_wv_${Array.from(crypto.getRandomValues(new Uint8Array(18)), (b) => b.toString(16).padStart(2, "0")).join("")}` }).eq("id", id).eq("org_id", org);
+    await audit(body.id ? "update" : "create", "whatsapp_number", id, String(row.label), { secret_fields_changed: changed });
     return json({ ok: true, id });
   }
   if (action === "wa_test") {

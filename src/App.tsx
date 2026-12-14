@@ -24,6 +24,7 @@ const TraderProfilePage = lazy(() => import('@/pages/BrokeragePages').then(m => 
 const TradingPlatformsPage = lazy(() => import('@/pages/ConnectorPages').then(m => ({ default: m.TradingPlatformsPage })));
 const TelephonyPage = lazy(() => import('@/pages/ConnectorPages').then(m => ({ default: m.TelephonyPage })));
 const WhatsAppNumbersPage = lazy(() => import('@/pages/ConnectorPages').then(m => ({ default: m.WhatsAppNumbersPage })));
+const WhatsAppInboxPage = lazy(() => import('@/pages/WhatsAppInbox').then(m => ({ default: m.WhatsAppInboxPage })));
 const ContactCenterPage = lazy(() => import('@/pages/ConnectorPages').then(m => ({ default: m.ContactCenterPage })));
 const DashboardPage = lazy(() => import('@/pages/DashboardPage').then(m => ({ default: m.DashboardPage })));
 const AskAtlasPage = lazy(() => import('@/pages/SystemPages').then(m => ({ default: m.AskAtlasPage })));
@@ -125,6 +126,7 @@ function ProtectedRoutes() {
         <Route path="trading-platforms" element={<TradingPlatformsPage />} />
         <Route path="telephony" element={<TelephonyPage />} />
         <Route path="whatsapp-numbers" element={<WhatsAppNumbersPage />} />
+        <Route path="whatsapp" element={<WhatsAppInboxPage />} />
         <Route path="contact-center" element={<ContactCenterPage />} />
         <Route path="distribution" element={<DistributionPage />} />
         <Route path="performance" element={<PerformancePage />} />

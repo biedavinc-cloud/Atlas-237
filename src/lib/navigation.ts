@@ -65,6 +65,7 @@ export const NAV_SECTIONS: NavSection[] = [
     items: [
       { to: '/app/brokerage', labelKey: 'nav.brokerageOverview', icon: LineChart, keywords: 'courtage brokerage ftd dépôts deposits retraits withdrawals net' },
       { to: '/app/traders', labelKey: 'nav.traders', icon: CandlestickChart, keywords: 'trader client compte account kyc rétention retention segment' },
+      { to: '/app/whatsapp', labelKey: 'nav.whatsappInbox', icon: MessageCircle, keywords: 'whatsapp boîte inbox conversation message client' },
       { to: '/app/contact-center', labelKey: 'nav.contactCenter', icon: Headset, keywords: 'agents appels calls conversions centre de contact call center' },
       { to: '/app/trading-platforms', labelKey: 'nav.tradingPlatforms', icon: Radio, keywords: 'mt4 mt5 metatrader ctrader dxtrade match-trader tradingview plateforme connecteur sync' },
       { to: '/app/telephony', labelKey: 'nav.telephony', icon: PhoneCall, keywords: 'dialer sip voip twilio telnyx vicidial aircall five9 opérateur carrier' },

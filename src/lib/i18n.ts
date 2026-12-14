@@ -56,6 +56,7 @@ export const translations: Translation = {
   'nav.contactCenter': { en: 'Contact center', fr: 'Centre de contact', es: 'Centro de contacto', pt: 'Central de contato', ar: 'مركز الاتصال' },
   'nav.tradingPlatforms': { en: 'Trading platforms', fr: 'Plateformes de trading', es: 'Plataformas de trading', pt: 'Plataformas de trading', ar: 'منصات التداول' },
   'nav.telephony': { en: 'Dialers & SIP', fr: 'Dialers & SIP', es: 'Marcadores y SIP', pt: 'Discadores e SIP', ar: 'المتصلات و SIP' },
+  'nav.whatsappInbox': { en: 'WhatsApp inbox', fr: 'Boîte WhatsApp', es: 'Bandeja de WhatsApp', pt: 'Caixa do WhatsApp', ar: 'صندوق واتساب' },
   'nav.whatsappNumbers': { en: 'WhatsApp numbers', fr: 'Numéros WhatsApp', es: 'Números de WhatsApp', pt: 'Números do WhatsApp', ar: 'أرقام واتساب' },
   'nav.liveActivity': { en: 'Live activity', fr: 'Activité en direct', es: 'Actividad en vivo', pt: 'Atividade ao vivo', ar: 'النشاط المباشر' },
   'nav.reviews': { en: 'Reviews', fr: 'Avis clients', es: 'Reseñas', pt: 'Avaliações', ar: 'التقييمات' },

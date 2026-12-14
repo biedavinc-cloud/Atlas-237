@@ -24,6 +24,8 @@ export interface Organization {
   sso_enabled: boolean;
   /** 'company' (default) or 'brokerage' (migration 060). */
   business_type?: 'company' | 'brokerage';
+  /** Workspace controls (migration 052+): industry, custom fields, masking, brokerage rules… */
+  workspace_settings?: Record<string, unknown> | null;
   created_at: string;
   updated_at: string;
 }
