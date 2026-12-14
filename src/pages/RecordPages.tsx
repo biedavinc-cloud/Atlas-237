@@ -14,6 +14,7 @@ import { Loading } from '@/components/Loading';
 import { RecordFormModal, type FormField } from '@/components/ListPage';
 import { QuickMessageButton } from '@/components/QuickMessageButton';
 import { QuickEmailButton } from '@/components/QuickEmailButton';
+import { DialButton } from '@/components/DialButton';
 import { QuickCallButton } from '@/components/QuickCallButton';
 import { useCustomFormFields } from '@/lib/workspace';
 import { CustomerLiveCard } from '@/components/CustomerLiveCard';
@@ -374,6 +375,7 @@ export function ContactDetailPage() {
       badges={<><Badge variant={statusTone(row.status)}>{tStatus(String(row.status), language)}</Badge>{tags.map(tg => <Badge key={tg} variant="neutral">{tg}</Badge>)}</>}
       actions={<>
         <QuickEmailButton to={row.email as string} name={name} target={{ fk: 'contact_id', id: row.id }} />
+        <DialButton contactId={row.id as string} hasPhone={Boolean(row.phone)} />
         <QuickCallButton phone={row.phone as string} name={name} record={{ table: 'contacts', id: row.id }} />
         <QuickMessageButton phone={row.phone as string} name={name} record={{ table: 'contacts', id: row.id }} />
         <button onClick={() => setEditing(true)} className="btn-secondary btn-sm"><Edit2 size={14} /> {t('common.edit', language)}</button>
@@ -632,6 +634,7 @@ export function LeadDetailPage() {
           ? <Link to={`/app/contacts/${row.converted_contact_id}`} className="btn-secondary btn-sm"><ExternalLink size={14} /> {fr ? 'Voir le contact' : 'Open contact'}</Link>
           : <button onClick={() => setConverting(true)} className="btn-primary btn-sm"><Shuffle size={14} /> {fr ? 'Convertir' : 'Convert'}</button>}
         <QuickEmailButton to={row.email as string} name={name} target={{ fk: 'lead_id', id: row.id }} />
+        <DialButton leadId={row.id as string} hasPhone={Boolean(row.phone)} />
         <QuickCallButton phone={row.phone as string} name={name} record={{ table: 'leads', id: row.id }} />
         <QuickMessageButton phone={row.phone as string} name={name} record={{ table: 'leads', id: row.id }} />
         <button onClick={() => setEditing(true)} className="btn-secondary btn-sm"><Edit2 size={14} /> {t('common.edit', language)}</button>

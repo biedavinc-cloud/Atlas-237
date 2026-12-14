@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Plus, Loader2, RefreshCw, Plug, KeyRound, Trash2, CheckCircle2, AlertCircle, ExternalLink, Copy, Check, PhoneCall, MessageCircle,
@@ -101,6 +101,7 @@ export function TradingPlatformsPage() {
                             {c.mode === 'api' ? `${fr ? 'API' : 'API'} · ${String(c.base_url || (fr ? 'adresse manquante' : 'address missing'))}` : (fr ? 'Flux d’événements signé (webhook / pont)' : 'Signed event feed (webhook / bridge)')}
                             {' · '}{fr ? 'Dernière synchro' : 'Last sync'} : {ago(c.last_sync_at as string, fr)}{c.last_success_at ? ` · ${fr ? 'dernier succès' : 'last success'} ${ago(c.last_success_at as string, fr)}` : ''}
                           </p>
+                          {c.event_source_id ? <p className="mt-0.5 text-xs text-ink-500">{fr ? 'Dernier événement reçu' : 'Last event received'} : {ago(c.last_event_at as string, fr)}{c.event_key_prefix ? ` · ${fr ? 'clé' : 'key'} ${String(c.event_key_prefix)}…` : ''}</p> : null}
                           {c.last_error ? <p className="mt-1 text-xs text-error-600">{String(c.last_error)}</p> : null}
                         </div>
                         <StatusBadge s={String(c.status)} fr={fr} />
@@ -122,6 +123,7 @@ export function TradingPlatformsPage() {
                         </div>
                       )}
                       {result[id] && <div className="mt-3"><Result r={result[id]} /></div>}
+                      {c.platform === 'fintex' && <FintexGuide fr={fr} conn={c} secretsSet={data.secrets_set[id] || []} />}
                     </div>
                   );
                 })}
@@ -184,6 +186,32 @@ export function TradingPlatformsPage() {
         </Modal>
       </div>
     </BrokerageGate>
+  );
+}
+
+const INGEST_URL = `${import.meta.env.VITE_SUPABASE_URL || 'https://wmajotxkrbriudqrkuxr.supabase.co'}/functions/v1/events-ingest?platform=fintex`;
+
+/** Where each Fintex value goes, checked against what is already saved. */
+function FintexGuide({ fr, conn, secretsSet }: { fr: boolean; conn: Row; secretsSet: string[] }) {
+  const step = (done: boolean, text: ReactNode) => (
+    <li className="flex items-start gap-2"><span className={`mt-0.5 flex h-4 w-4 flex-none items-center justify-center rounded-full text-[10px] font-bold ${done ? 'bg-success-500 text-white' : 'bg-ink-200 text-ink-600'}`}>{done ? '✓' : ''}</span><span>{text}</span></li>
+  );
+  return (
+    <div className="mt-4 rounded-lg border border-ink-100 bg-ink-50/60 p-3 text-xs text-ink-700">
+      <p className="mb-2 font-semibold text-ink-900">{fr ? 'Relier Fintex et Atlas' : 'Link Fintex and Atlas'}</p>
+      <p className="mb-1 font-semibold">{fr ? 'Dans Fintex (CRM connectors > Edit) :' : 'In Fintex (CRM connectors > Edit):'}</p>
+      <ol className="mb-3 space-y-1">
+        {step(Boolean(conn.event_source_id), <>{fr ? 'URL du webhook :' : 'Webhook URL:'} <code className="break-all rounded bg-white px-1">{INGEST_URL}</code> <CopyBtn text={INGEST_URL} /></>)}
+        {step(Boolean(conn.event_source_id), fr ? 'Authentification « Bearer », jeton = la clé d’événements Atlas (atlas_ek_…, bouton « Clé d’événements » ci-dessus, affichée une seule fois).' : 'Authentication “Bearer”, token = the Atlas event key (atlas_ek_…, “Event key” button above, shown once).')}
+        {step(Boolean(conn.last_event_at), fr ? 'Cliquez « TEST » dans Fintex : « Dernier événement reçu » doit passer à « à l’instant ».' : 'Click “TEST” in Fintex: “Last event received” should change to “just now”.')}
+      </ol>
+      <p className="mb-1 font-semibold">{fr ? 'Dans Atlas (bouton « Réglages ») :' : 'In Atlas (“Settings” button):'}</p>
+      <ol className="space-y-1">
+        {step(secretsSet.includes('signing_secret'), fr ? 'Collez le « Webhook signing secret » de Fintex (whsec_…) : Atlas refusera tout événement mal signé.' : 'Paste Fintex’s “Webhook signing secret” (whsec_…): Atlas will refuse any badly signed event.')}
+        {step(secretsSet.includes('api_key'), fr ? 'Créez dans Fintex une clé API (rôle Manager conseillé) et collez-la (fxc_…), puis « Tester » et « Synchroniser maintenant ».' : 'Create an API key in Fintex (Manager role recommended), paste it (fxc_…), then “Test” and “Sync now”.')}
+      </ol>
+      <p className="mt-2 text-ink-500">{fr ? 'Le « Signed commands secret » (whin_…) n’est pas nécessaire : Atlas agit avec la clé API.' : 'The “Signed commands secret” (whin_…) is not needed: Atlas acts with the API key.'}</p>
+    </div>
   );
 }
 
@@ -257,7 +285,7 @@ function PlatformModal({ def, conn, secretsSet, onClose, onSaved }: { def: Platf
 
 /* ═════════════════════ Dialers & SIP ═════════════════════ */
 
-interface TelData { connections: Row[]; whatsapp: Row[]; secrets_set: Record<string, string[]>; providers: Record<string, { testable: boolean; fallback: string }>; can_manage: boolean }
+interface TelData { connections: Row[]; whatsapp: Row[]; secrets_set: Record<string, string[]>; providers: Record<string, { testable: boolean; dial?: boolean; fallback: string }>; dialers?: Row[]; can_manage: boolean }
 
 function useTelephony() {
   const [data, setData] = useState<TelData | null>(null);
@@ -311,7 +339,7 @@ export function TelephonyPage() {
                 return (
                   <div key={def.id} className="card flex flex-col p-4">
                     <div className="flex items-start justify-between gap-2">
-                      <p className="font-semibold text-ink-900">{def.name}</p>
+                      <p className="font-semibold text-ink-900">{def.name}{prov?.dial && <span className="ms-2 rounded-full bg-primary-50 px-2 py-0.5 text-[10px] font-semibold text-primary-700">{fr ? 'Appel en un clic' : 'Click-to-call'}</span>}</p>
                       {mine.length ? <StatusBadge s={String(mine[0].status)} fr={fr} /> : <StatusBadge s={defaultStatus} fr={fr} />}
                     </div>
                     <p className="mt-2 flex-1 text-xs text-ink-600">{tr(def.note, fr)}</p>
@@ -344,7 +372,7 @@ export function TelephonyPage() {
             </div>
           </>
         )}
-        {editing && data && <ProviderModal def={editing.def} conn={editing.conn} secretsSet={editing.conn ? data.secrets_set[String(editing.conn.id)] || [] : []} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />}
+        {editing && data && <ProviderModal def={editing.def} conn={editing.conn} canDial={Boolean(data.providers[editing.def.id]?.dial)} secretsSet={editing.conn ? data.secrets_set[String(editing.conn.id)] || [] : []} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />}
       </div>
     </BrokerageGate>
   );
@@ -372,7 +400,9 @@ function RoutingSummary({ conns, fr }: { conns: Row[]; fr: boolean }) {
   );
 }
 
-function ProviderModal({ def, conn, secretsSet, onClose, onSaved }: { def: ProviderDef; conn?: Row; secretsSet: string[]; onClose: () => void; onSaved: () => void }) {
+function ProviderModal({ def, conn, secretsSet, canDial, onClose, onSaved }: { def: ProviderDef; conn?: Row; secretsSet: string[]; canDial?: boolean; onClose: () => void; onSaved: () => void }) {
+  const people = useTeamPeople();
+  const [agentMap, setAgentMap] = useState<Record<string, string>>(() => ({ ...(((conn?.config as Row | undefined)?.agent_map as Record<string, string>) || {}) }));
   const { language } = useAuth();
   const fr = language === 'fr';
   const cfg = (conn?.config || {}) as Row;
@@ -388,6 +418,7 @@ function ProviderModal({ def, conn, secretsSet, onClose, onSaved }: { def: Provi
     setBusy(true); setErr(null);
     const config: Row = {}; const secret: Row = {};
     for (const f of def.fields) { const v = (vals[f.key] || '').trim(); if (f.secret) { if (v) secret[f.key] = v; } else if (v) config[f.key] = v; }
+    if (canDial) config.agent_map = Object.fromEntries(Object.entries(agentMap).filter(([, v]) => v.trim()));
     const r = await callFunction('telephony-connector', {
       action: 'save', id: conn?.id, provider: def.id, label, config, secret, route_priority: priority,
       countries: countries.split(/[\s,;]+/).filter(Boolean), cost_per_minute: cost, cost_currency: costCur,
@@ -409,6 +440,20 @@ function ProviderModal({ def, conn, secretsSet, onClose, onSaved }: { def: Provi
             <label className="block text-sm font-medium text-ink-700">{fr ? 'Coût / minute' : 'Cost / minute'}<input className="input mt-1" inputMode="decimal" value={cost} onChange={(e) => setCost(e.target.value.replace(/[^\d.]/g, ''))} /></label>
             <label className="block text-sm font-medium text-ink-700">{fr ? 'Devise' : 'Currency'}<input className="input mt-1" maxLength={3} value={costCur} onChange={(e) => setCostCur(e.target.value.toUpperCase())} /></label>
             <label className="block text-sm font-medium text-ink-700 sm:col-span-3">{fr ? 'Pays routés (codes ISO, vide = tous)' : 'Routed countries (ISO codes, empty = all)'}<input className="input mt-1" value={countries} onChange={(e) => setCountries(e.target.value.toUpperCase())} placeholder="FR, BE, CM, CI" /></label>
+          </div>
+        )}
+        {canDial && (
+          <div>
+            <p className="text-sm font-medium text-ink-700">{fr ? 'Postes des agents (appel en un clic)' : 'Agent extensions (click-to-call)'}</p>
+            <p className="mb-2 text-xs text-ink-500">{fr ? 'Le numéro de poste de chaque membre sur ce dialer. Sans poste, l’agent ne peut pas appeler en un clic.' : 'Each member’s extension on this dialer. Without one, the agent cannot click-to-call.'}</p>
+            <div className="max-h-56 space-y-1.5 overflow-y-auto rounded-lg border border-ink-100 p-2">
+              {people.map((p) => (
+                <label key={p.id} className="flex items-center gap-2 text-sm">
+                  <span className="min-w-0 flex-1 truncate">{personName(p)}</span>
+                  <input className="input h-8 w-28 text-sm" value={agentMap[p.id] || ''} maxLength={40} placeholder={fr ? 'poste' : 'ext.'} onChange={(e) => setAgentMap((m) => ({ ...m, [p.id]: e.target.value }))} />
+                </label>
+              ))}
+            </div>
           </div>
         )}
         <p className="text-xs text-ink-500">{fr ? 'Les champs secrets sont chiffrés côté serveur et ne sont jamais renvoyés au navigateur.' : 'Secret fields are encrypted server-side and never sent back to the browser.'}</p>

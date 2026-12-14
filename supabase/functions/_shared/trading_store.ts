@@ -50,13 +50,19 @@ export interface Ctx {
 const contactCache = new Map<string, string | null>();
 
 /** Finds (or creates when allowed) the contact behind a trading login / e-mail. */
-export async function resolveContact(ctx: Ctx, who: { login?: string | null; email?: string | null; phone?: string | null; first_name?: string | null; last_name?: string | null; name?: string | null }): Promise<string | null> {
+export async function resolveContact(ctx: Ctx, who: { login?: string | null; email?: string | null; phone?: string | null; first_name?: string | null; last_name?: string | null; name?: string | null; country?: string | null; ref?: { source: string; id: string } | null }): Promise<string | null> {
   const { db, org, platform } = ctx;
   const login = who.login?.trim() || null;
   const email = who.email?.trim().toLowerCase() || null;
-  const key = `${org}|${platform}|${login}|${email}`;
+  const ref = who.ref?.id ? who.ref : null;
+  const key = `${org}|${platform}|${login}|${email}|${ref?.id ?? ""}`;
   if (contactCache.has(key)) return contactCache.get(key)!;
   let id: string | null = null;
+  // the platform's own client id (e.g. Fintex client.id) is the most stable key
+  if (ref) {
+    const { data } = await db.from("contacts").select("id").eq("org_id", org).eq("external_source", ref.source).eq("external_id", ref.id).limit(1).maybeSingle();
+    id = (data?.id as string) || null;
+  }
   if (login) {
     const { data: acc } = await db.from("trading_accounts").select("contact_id").eq("org_id", org).eq("platform", platform).eq("login", login).not("contact_id", "is", null).maybeSingle();
     id = (acc?.contact_id as string) || null;
@@ -70,17 +76,20 @@ export async function resolveContact(ctx: Ctx, who: { login?: string | null; ema
     }
   }
   if (!id && email) {
-    const { data } = await db.from("contacts").select("id").eq("org_id", org).ilike("email", email).is("deleted_at", null).limit(1).maybeSingle();
+    const { data } = await db.from("contacts").select("id, external_source").eq("org_id", org).ilike("email", email).is("deleted_at", null).limit(1).maybeSingle();
     id = (data?.id as string) || null;
+    // link the existing contact to the platform's client id for next time
+    if (id && ref && !data?.external_source) await db.from("contacts").update({ external_source: ref.source, external_id: ref.id }).eq("id", id).eq("org_id", org);
   }
-  if (!id && ctx.autoCreate && (email || login)) {
+  if (!id && ctx.autoCreate && (email || login || ref)) {
     const full = (who.name || "").trim().split(/\s+/);
     const first = who.first_name || full[0] || email?.split("@")[0] || `Trader ${login}`;
     const last = who.last_name || full.slice(1).join(" ") || "";
     const { data } = await db.from("contacts").insert({
       org_id: org, first_name: first.slice(0, 100), last_name: last.slice(0, 100), email, phone: who.phone || null,
+      country: who.country && /^[A-Za-z]{2}$/.test(who.country) ? who.country.toUpperCase() : null,
       tags: [`platform:${platform}`], lead_source: platform,
-      ...(login ? { external_source: "trading", external_id: login } : {}),
+      ...(ref ? { external_source: ref.source, external_id: ref.id } : login ? { external_source: "trading", external_id: login } : {}),
     }).select("id").single();
     id = (data?.id as string) || null;
   }
@@ -96,11 +105,13 @@ export interface AccountIn {
   margin_level?: number | null; floating_pnl?: number | null; open_positions?: number | null; opened_at?: string | null;
   email?: string | null; phone?: string | null; name?: string | null; first_name?: string | null; last_name?: string | null;
   raw?: Row; source?: "api" | "webhook" | "crm";
+  /** the platform's own client id, when it has one (Fintex) */
+  ref?: { source: string; id: string } | null;
 }
 
 export async function upsertAccount(ctx: Ctx, a: AccountIn): Promise<{ id: string; contact_id: string | null } | null> {
   if (!a.login) return null;
-  const contactId = await resolveContact(ctx, { login: a.login, email: a.email, phone: a.phone, name: a.name, first_name: a.first_name, last_name: a.last_name });
+  const contactId = await resolveContact(ctx, { login: a.login, email: a.email, phone: a.phone, name: a.name, first_name: a.first_name, last_name: a.last_name, ref: a.ref });
   const row: Row = {
     org_id: ctx.org, platform: ctx.platform, login: a.login, connection_id: ctx.connectionId ?? null,
     last_synced_at: new Date().toISOString(), updated_at: new Date().toISOString(), source: a.source || "api",
@@ -124,6 +135,7 @@ export interface TxIn {
   external_id: string; login?: string | null; kind: TxKind; status: TxStatus; amount: number; currency?: string | null;
   method?: string | null; requested_at?: string | null; processed_at?: string | null; comment?: string | null; raw?: Row;
   email?: string | null;
+  ref?: { source: string; id: string } | null;
 }
 
 /** Returns "inserted" | "updated" | "unchanged". Status only moves forward from a final state when the platform says so. */
@@ -136,11 +148,11 @@ export async function upsertTransaction(ctx: Ctx, t: TxIn): Promise<"inserted" |
     const { data: acc } = await db.from("trading_accounts").select("id, contact_id").eq("org_id", org).eq("platform", platform).eq("login", t.login).maybeSingle();
     if (acc) { accountId = acc.id as string; contactId = (acc.contact_id as string) || null; }
     else {
-      const created = await upsertAccount(ctx, { login: t.login, email: t.email, source: "webhook" });
+      const created = await upsertAccount(ctx, { login: t.login, email: t.email, source: "webhook", ref: t.ref });
       accountId = created?.id ?? null; contactId = created?.contact_id ?? null;
     }
   }
-  if (!contactId) contactId = await resolveContact(ctx, { login: t.login, email: t.email });
+  if (!contactId) contactId = await resolveContact(ctx, { login: t.login, email: t.email, ref: t.ref });
   const { data: existing } = await db.from("trading_transactions").select("id, status, amount, contact_id").eq("org_id", org).eq("platform", platform).eq("external_id", t.external_id).maybeSingle();
   if (existing) {
     if (existing.status === t.status && Number(existing.amount) === t.amount && (existing.contact_id || null) === contactId) return "unchanged";

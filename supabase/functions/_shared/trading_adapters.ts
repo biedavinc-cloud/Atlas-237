@@ -22,11 +22,12 @@ import {
   type Ctx, num, str, isoOrNull, normStatus, upsertAccount, upsertTransaction, upsertPosition, closeMissingPositions,
   type TxKind,
 } from "./trading_store.ts";
+import { fintexTest, fintexSync, fintexFetch, fintexError, fintexClientIdByEmail, FINTEX_REF } from "./fintex.ts";
 
 type Row = Record<string, unknown>;
 export interface ConnRow { id: string; org_id: string; platform: string; base_url: string | null; config: Row; sync_cursor: Row; environment: string }
 export interface Stats { accounts: number; transactions: number; positions: number; closed: number; errors: string[]; notes: string[] }
-export interface CreateInput { contact: { email: string | null; first_name: string; last_name: string; phone: string | null; country: string | null }; offer?: string; group?: string; currency?: string; leverage?: number; account_type?: "live" | "demo" }
+export interface CreateInput { contact: { email: string | null; first_name: string; last_name: string; phone: string | null; country: string | null; external_source?: string | null; external_id?: string | null }; offer?: string; group?: string; currency?: string; leverage?: number; account_type?: "live" | "demo" }
 export interface Adapter {
   capabilities: { test: boolean; syncAccounts: boolean; syncTransactions: boolean; syncPositions: boolean; createAccount: boolean; presence: boolean };
   test(conn: ConnRow, secret: Row): Promise<{ ok: boolean; msg: string; info?: Row }>;
@@ -572,7 +573,32 @@ const webhookOnly = (why: string): Adapter => ({
   async test() { return { ok: false, msg: why }; },
 });
 
+/* ═══════════════ Fintex Capital (two-way: signed events + REST /api/crm/v1) ═══════════════ */
+
+const fintex: Adapter = {
+  capabilities: { test: true, syncAccounts: true, syncTransactions: true, syncPositions: true, createAccount: true, presence: true },
+  async test(conn, secret) {
+    return fintexTest(conn.base_url, String(secret.api_key || ""));
+  },
+  async sync(ctx, conn, secret) {
+    const { stats, cursor } = await fintexSync(ctx, conn.base_url || "", String(secret.api_key || ""), conn.sync_cursor || {});
+    return { stats, cursor };
+  },
+  async createAccount(_ctx, conn, secret, input) {
+    const key = String(secret.api_key || "");
+    const clientId = input.contact.external_source === FINTEX_REF && input.contact.external_id ? input.contact.external_id : await fintexClientIdByEmail(conn.base_url || "", key, input.contact.email);
+    if (!clientId) throw new Error("Ce trader n’existe pas encore côté Fintex (aucun client avec cet e-mail).");
+    const kind = input.account_type === "demo" ? "demo" : "real";
+    const r = await fintexFetch(conn.base_url || "", key, "POST", `/clients/${encodeURIComponent(clientId)}/accounts`, { kind }, null, `atlas-acc-${clientId}-${kind}`);
+    if (r.status !== 200 && r.status !== 201) throw new Error(`Fintex a refusé l’ouverture (${r.status}) : ${fintexError(r)}`);
+    const d = (r.json.data || {}) as Row;
+    if (!d.id) throw new Error("Fintex n’a pas renvoyé de compte : rien n’est affiché comme créé.");
+    return { login: String(d.id), external_id: String(d.id), info: { created: d.created ?? null, type: d.type ?? kind, balance: d.balance ?? null, client_id: clientId } };
+  },
+};
+
 export const ADAPTERS: Record<string, Adapter> = {
+  fintex,
   matchtrader: matchTrader,
   ctrader,
   mt5,

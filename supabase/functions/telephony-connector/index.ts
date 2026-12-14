@@ -22,7 +22,8 @@ const b64 = (s: string) => btoa(unescape(encodeURIComponent(s)));
 const GRAPH = "https://graph.facebook.com/v26.0";
 
 type Test = (cfg: Row, sec: Row) => Promise<{ ok: boolean; msg: string }>;
-interface Provider { kind: "dialer" | "sip"; secrets: string[]; config: string[]; test?: Test; fallback: "api_access_required" | "development_required" | "configured" }
+type Dial = (cfg: Row, sec: Row, ext: string, number: string) => Promise<{ ok: boolean; msg: string; call_id?: string | null }>;
+interface Provider { kind: "dialer" | "sip"; secrets: string[]; config: string[]; test?: Test; dial?: Dial; fallback: "api_access_required" | "development_required" | "configured" }
 
 async function get(url: string, headers: Record<string, string>) {
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 15_000);
@@ -47,10 +48,92 @@ const vicidialTest: Test = async (cfg, sec) => {
   return { ok: false, msg: r.status === 200 ? `Réponse VICIdial : ${r.text.trim().slice(0, 80)}` : `VICIdial a répondu ${r.status}.` };
 };
 
+/* ── click-to-call implementations (documented provider APIs only) ── */
+
+// 3CX V20 Call Control API: OAuth client_credentials on the PBX, then makecall on the agent's device.
+async function threeCxToken(cfg: Row, sec: Row): Promise<string> {
+  const base = httpsBase(cfg.pbx_url);
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 15_000);
+  try {
+    const r = await fetch(`${base}/connect/token`, { method: "POST", signal: ctl.signal, headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ client_id: String(sec.client_id || ""), client_secret: String(sec.client_secret || ""), grant_type: "client_credentials" }) });
+    const j = await r.json().catch(() => ({})) as Row;
+    if (r.status !== 200 || !j.access_token) throw new Error(`3CX a refusé l’application API (${r.status}).`);
+    return String(j.access_token);
+  } finally { clearTimeout(t); }
+}
+const threeCxTest: Test = async (cfg, sec) => {
+  const tok = await threeCxToken(cfg, sec);
+  const r = await get(`${httpsBase(cfg.pbx_url)}/callcontrol`, { Authorization: `Bearer ${tok}` });
+  if (r.status === 200) return { ok: true, msg: "3CX : jeton obtenu et Call Control accessible." };
+  if (r.status === 401 || r.status === 403) return { ok: false, msg: "3CX : jeton valide mais Call Control refusé. Cochez « Call Control API » sur l’application (licence 8SC+ Enterprise requise)." };
+  return { ok: false, msg: `3CX a répondu ${r.status}.` };
+};
+const threeCxDial: Dial = async (cfg, sec, ext, number) => {
+  const base = httpsBase(cfg.pbx_url);
+  const tok = await threeCxToken(cfg, sec);
+  const dv = await get(`${base}/callcontrol/${encodeURIComponent(ext)}/devices`, { Authorization: `Bearer ${tok}` });
+  let devices: Row[] = []; try { devices = JSON.parse(dv.text); } catch { /* */ }
+  const device = (Array.isArray(devices) ? devices : []).find((d) => d.device_id) as Row | undefined;
+  if (!device) return { ok: false, msg: `3CX : aucun téléphone connecté pour le poste ${ext} (ouvrez l’application 3CX ou le softphone).` };
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 15_000);
+  try {
+    const r = await fetch(`${base}/callcontrol/${encodeURIComponent(ext)}/devices/${encodeURIComponent(String(device.device_id))}/makecall`, {
+      method: "POST", signal: ctl.signal, headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" }, body: JSON.stringify({ destination: number, timeout: 30 }),
+    });
+    const j = await r.json().catch(() => ({})) as Row;
+    if (r.status === 200 || r.status === 202) return { ok: true, msg: "Appel lancé sur votre téléphone 3CX.", call_id: str(((j.result || {}) as Row).callid ?? j.callid) };
+    return { ok: false, msg: `3CX a refusé l’appel (${r.status}) ${String(j.reasontext || "")}`.trim() };
+  } finally { clearTimeout(t); }
+};
+
+// Voiso: POST https://{cluster}.voiso.com/api/v1/{contact center api key}/click2call {agent, number}
+const voisoDial: Dial = async (cfg, sec, ext, number) => {
+  const cluster = String(cfg.cluster || "").trim().toLowerCase();
+  if (!/^[a-z0-9-]{2,40}$/.test(cluster)) return { ok: false, msg: "Voiso : indiquez votre cluster (ex. cluster1)." };
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 15_000);
+  try {
+    const r = await fetch(`https://${cluster}.voiso.com/api/v1/${encodeURIComponent(String(sec.api_key || ""))}/click2call`, {
+      method: "POST", signal: ctl.signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ agent: ext, number: number.replace(/^\+/, "") }),
+    });
+    const j = await r.json().catch(() => ({})) as Row;
+    if (r.status >= 200 && r.status < 300) return { ok: true, msg: "Appel lancé dans votre panneau agent Voiso.", call_id: str(j.call_id) };
+    return { ok: false, msg: `Voiso a refusé l’appel (${r.status}) ${String(j.message || j.error || "")}`.trim() };
+  } finally { clearTimeout(t); }
+};
+
+// Click-to-call URL copied from the provider's portal (Squaretalk Axiom C2C, CommPeak…):
+// {extension} {number} {token} are replaced (URL-encoded). GET or POST as configured.
+const templateDial: Dial = async (cfg, sec, ext, number) => {
+  const tpl = String(cfg.c2c_url || "");
+  if (!/^https:\/\//i.test(tpl) || !tpl.includes("{number}")) return { ok: false, msg: "Collez l’URL de click-to-call de votre portail (https://…, avec {number} et {extension})." };
+  const url = tpl.replaceAll("{extension}", encodeURIComponent(ext)).replaceAll("{number}", encodeURIComponent(number.replace(/^\+/, ""))).replaceAll("{token}", encodeURIComponent(String(sec.api_token || "")));
+  httpsBase(url.split("?")[0]);
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 15_000);
+  try {
+    const r = await fetch(url, { method: String(cfg.c2c_method || "GET").toUpperCase() === "POST" ? "POST" : "GET", signal: ctl.signal, headers: sec.api_token ? { Authorization: `Bearer ${sec.api_token}` } : {} });
+    const text = (await r.text()).slice(0, 200);
+    return r.status >= 200 && r.status < 300 ? { ok: true, msg: "Appel lancé sur votre poste." } : { ok: false, msg: `Le fournisseur a répondu ${r.status} ${text}`.trim() };
+  } finally { clearTimeout(t); }
+};
+
+// VICIdial / GoAutoDial agent API: external_dial on the agent's logged-in session.
+const vicidialDial: Dial = async (cfg, sec, ext, number) => {
+  const base = httpsBase(cfg.server_url);
+  const q = new URLSearchParams({ source: "atlas", user: String(sec.api_user || ""), pass: String(sec.api_pass || ""), agent_user: ext, function: "external_dial",
+    value: number.replace(/\D/g, ""), phone_code: String(cfg.phone_code || "1"), search: "YES", preview: "NO", focus: "YES" });
+  const r = await get(`${base}/agc/api.php?${q}`, {});
+  return /SUCCESS/i.test(r.text) ? { ok: true, msg: "Appel lancé dans la session VICIdial de l’agent." } : { ok: false, msg: `VICIdial : ${r.text.trim().slice(0, 160) || r.status}` };
+};
+const str = (v: unknown) => (v === null || v === undefined || v === "" ? null : String(v));
+
 const P: Record<string, Provider> = {
   /* ── dialers ── */
-  vicidial: { kind: "dialer", secrets: ["api_user", "api_pass"], config: ["server_url"], test: vicidialTest, fallback: "configured" },
-  goautodial: { kind: "dialer", secrets: ["api_user", "api_pass"], config: ["server_url"], test: vicidialTest, fallback: "configured" },
+  threecx: { kind: "dialer", secrets: ["client_id", "client_secret"], config: ["pbx_url"], test: threeCxTest, dial: threeCxDial, fallback: "configured" },
+  voiso: { kind: "dialer", secrets: ["api_key"], config: ["cluster"], dial: voisoDial, fallback: "configured" },
+  squaretalk: { kind: "dialer", secrets: ["api_token"], config: ["c2c_url", "c2c_method"], dial: templateDial, fallback: "configured" },
+  vicidial: { kind: "dialer", secrets: ["api_user", "api_pass"], config: ["server_url", "phone_code"], test: vicidialTest, dial: vicidialDial, fallback: "configured" },
+  goautodial: { kind: "dialer", secrets: ["api_user", "api_pass"], config: ["server_url", "phone_code"], test: vicidialTest, dial: vicidialDial, fallback: "configured" },
   osdial: { kind: "dialer", secrets: ["api_user", "api_pass"], config: ["server_url"], fallback: "development_required" },
   convoso: { kind: "dialer", secrets: ["auth_token"], config: [], fallback: "api_access_required" },
   five9: { kind: "dialer", secrets: ["username", "password"], config: ["domain"], fallback: "api_access_required" },
@@ -124,7 +207,7 @@ Deno.serve(async (req) => {
   let body: Row = {};
   try { body = await req.json(); } catch { /* */ }
   const action = String(body.action || "");
-  const { data: allowed } = await db.rpc("org_plan_has_feature", { target_org_id: org, feature: "liveEvents" });
+  const { data: allowed } = await db.rpc("org_plan_has_feature", { target_org_id: org, feature: "brokerage" });
   const { data: exempt } = await db.rpc("is_platform_exempt", { check_user_id: u.user.id });
   if (allowed === false && !exempt) return json({ ok: false, msg: "La téléphonie du centre de contact demande le plan Pro ou Enterprise." }, 402);
 
@@ -138,9 +221,43 @@ Deno.serve(async (req) => {
       db.from("connector_secrets").select("kind, connection_id, secret").eq("org_id", org).in("kind", ["telephony", "whatsapp"]),
     ]);
     const set = Object.fromEntries((secs || []).map((s: Row) => [s.connection_id, Object.keys((s.secret || {}) as Row).filter((k) => (s.secret as Row)[k])]));
-    const testable = Object.fromEntries(Object.entries(P).map(([k, p]) => [k, { testable: Boolean(p.test), fallback: p.fallback, secrets: p.secrets, config: p.config }]));
-    return json({ ok: true, connections: conns || [], whatsapp: wa || [], secrets_set: set, providers: testable, can_manage: manage });
+    const testable = Object.fromEntries(Object.entries(P).map(([k, p]) => [k, { testable: Boolean(p.test), dial: Boolean(p.dial), fallback: p.fallback, secrets: p.secrets, config: p.config }]));
+    // what the caller needs to dial: connections able to call, and whether they have an extension there
+    const dialers = (conns || []).filter((c: Row) => P[String(c.provider)]?.dial && ["connected", "configured"].includes(String(c.status)))
+      .map((c: Row) => ({ id: c.id, label: c.label, provider: c.provider, my_extension: (((c.config || {}) as Row).agent_map as Row | undefined)?.[u.user!.id] ?? null }));
+    const safeConns = manage ? conns || [] : (conns || []).map((c: Row) => ({ ...c, config: { ...((c.config || {}) as Row), agent_map: undefined } }));
+    return json({ ok: true, connections: safeConns, whatsapp: wa || [], secrets_set: manage ? set : {}, providers: testable, dialers, can_manage: manage });
   }
+  if (action === "dial") {
+    // Any member can call a contact or lead they can see, from their own extension.
+    const table = body.lead_id ? "leads" : "contacts";
+    const rid = String(body.lead_id || body.contact_id || "");
+    const view = table === "leads" ? "leads_v" : "contacts_v";
+    const { data: visible } = await userClient.from(view).select("id").eq("id", rid).maybeSingle();
+    if (!visible) return json({ ok: false, msg: "Fiche introuvable ou hors de votre portefeuille." }, 404);
+    const { data: rec } = await db.from(table).select("id, phone").eq("id", rid).eq("org_id", org).maybeSingle();
+    const number = String(rec?.phone || "").replace(/[^\d+]/g, "");
+    if (number.replace(/\D/g, "").length < 6) return json({ ok: false, msg: "Aucun numéro de téléphone valide sur la fiche." });
+    const { data: c } = await db.from("telephony_connections").select("*").eq("id", String(body.connection_id || "")).eq("org_id", org).maybeSingle();
+    const p = c ? P[String(c.provider)] : undefined;
+    if (!c || !p?.dial) return json({ ok: false, msg: "Choisissez un dialer configuré pour l’appel." });
+    const ext = String((((c.config || {}) as Row).agent_map as Row | undefined)?.[u.user.id] || "");
+    if (!ext) return json({ ok: false, msg: "Aucun poste ne vous est attribué sur ce dialer : un administrateur l’ajoute dans Dialers & SIP > Réglages." });
+    const { data: s2 } = await db.from("connector_secrets").select("secret").eq("kind", "telephony").eq("connection_id", c.id).maybeSingle();
+    let r: { ok: boolean; msg: string; call_id?: string | null };
+    try { r = await p.dial((c.config || {}) as Row, (s2?.secret || {}) as Row, ext, number); } catch (e) { r = { ok: false, msg: (e as Error).message }; }
+    if (r.ok) {
+      await db.from("activities").insert({
+        org_id: org, [table === "leads" ? "lead_id" : "contact_id"]: rid, user_id: u.user.id, type: "call", title: `Appel sortant via ${c.label}`.slice(0, 200),
+        status: "completed", completed_at: new Date().toISOString(), performed_by: "user", metadata: { provider: c.provider, direction: "outbound", extension: ext, call_id: r.call_id ?? null },
+      });
+      await db.from("agent_status").upsert({ user_id: u.user.id, org_id: org, status: "on_call", source: String(c.provider), updated_at: new Date().toISOString() }, { onConflict: "user_id" });
+    } else if (c.status === "configured") {
+      await db.from("telephony_connections").update({ last_error: r.msg.slice(0, 300) }).eq("id", c.id).eq("org_id", org);
+    }
+    return json({ ok: r.ok, msg: r.msg });
+  }
+
   if (!manage) return json({ ok: false, msg: "Réservé au propriétaire et aux administrateurs." }, 403);
 
   const saveSecret = async (kind: "telephony" | "whatsapp", id: string, keys: string[]) => {
@@ -159,7 +276,14 @@ Deno.serve(async (req) => {
     if (!p) return json({ ok: false, msg: "Fournisseur inconnu" }, 400);
     const cfgIn = (body.config && typeof body.config === "object" ? body.config : {}) as Row;
     const config: Row = {};
-    for (const k of p.config) if (cfgIn[k] !== undefined && cfgIn[k] !== "") config[k] = String(cfgIn[k]).slice(0, 200);
+    for (const k of p.config) if (cfgIn[k] !== undefined && cfgIn[k] !== "") config[k] = String(cfgIn[k]).slice(0, 500);
+    if (p.dial && cfgIn.agent_map && typeof cfgIn.agent_map === "object") {
+      const { data: members } = await db.from("profiles").select("id").eq("org_id", org);
+      const ids = new Set((members || []).map((m: Row) => String(m.id)));
+      const map: Row = {};
+      for (const [uid, ext] of Object.entries(cfgIn.agent_map as Row)) if (ids.has(uid) && /^[\w@.+-]{1,40}$/.test(String(ext || "").trim())) map[uid] = String(ext).trim();
+      config.agent_map = map;
+    }
     const countries = Array.isArray(body.countries) ? (body.countries as unknown[]).map((c) => String(c).toUpperCase().slice(0, 2)).filter((c) => /^[A-Z]{2}$/.test(c)).slice(0, 250) : [];
     const row = {
       org_id: org, kind: p.kind, provider, label: String(body.label || provider).slice(0, 80),

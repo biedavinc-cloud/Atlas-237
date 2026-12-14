@@ -1,3 +1,5 @@
+import { usePlanAccess } from '@/lib/plans';
+import { Avatar } from '@/components/Avatar';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -38,6 +40,7 @@ const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigat
 
 export function AppLayout({ children }: { children: React.ReactNode }) {
   const { profile, organization, language, setLanguage, signOut, isSuperAdmin, brandingLogoUrl } = useAuth();
+  const planAccess = usePlanAccess();
   useWorkspaceBrand(organization?.id, organization?.plan);
   const navigate = useNavigate();
   const location = useLocation();
@@ -182,7 +185,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
         {/* Nav */}
         <nav className="flex-1 overflow-y-auto scrollbar-thin scrollbar-dark px-3 pb-4 pt-1">
-          {visibleSections(organization?.business_type === 'brokerage').map((section) => {
+          {visibleSections(organization?.business_type === 'brokerage' && planAccess.hasFeature('brokerage')).map((section) => {
             const isClosed = showLabels && section.titleKey && closedSections.includes(section.id);
             return (
               <div key={section.id} className={section.titleKey ? '' : 'mt-3 space-y-0.5'}>
@@ -273,9 +276,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                 aria-haspopup="menu"
                 aria-expanded={menuOpen}
               >
-                <div className="flex h-8 w-8 items-center justify-center rounded-full bg-navy-800 text-white text-sm font-bold">
-                  {initial}
-                </div>
+                <Avatar url={profile?.avatar_url} name={initial} size={32} />
                 <div className="text-start hidden sm:block max-w-[160px]">
                   <p className="text-sm font-semibold text-ink-800 leading-tight truncate">{fullName}</p>
                   <p className="text-xs text-ink-500 leading-tight truncate">{organization?.name}</p>

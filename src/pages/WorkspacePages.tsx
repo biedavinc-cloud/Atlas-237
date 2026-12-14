@@ -60,6 +60,7 @@ function BusinessTypeCard({ canEdit }: { canEdit: boolean }) {
   const { language, organization, refreshOrg } = useAuth();
   const fr = language === 'fr';
   const current = organization?.business_type === 'brokerage' ? 'brokerage' : 'company';
+  const planOk = usePlanAccess().hasFeature('brokerage');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   async function choose(type: 'company' | 'brokerage') {
@@ -82,13 +83,14 @@ function BusinessTypeCard({ canEdit }: { canEdit: boolean }) {
       <h2 className="card-title flex items-center gap-2"><BarChart3 size={16} /> {fr ? 'Type d’activité' : 'Business type'}</h2>
       <div className="mt-4 grid gap-2 sm:grid-cols-2">
         {opts.map((o) => (
-          <button key={o.id} type="button" disabled={!canEdit || busy} onClick={() => choose(o.id)} aria-pressed={current === o.id}
+          <button key={o.id} type="button" disabled={!canEdit || busy || (o.id === 'brokerage' && !planOk && current !== 'brokerage')} onClick={() => choose(o.id)} aria-pressed={current === o.id}
             className={`rounded-lg border px-4 py-3 text-start transition ${current === o.id ? 'border-primary-500 bg-primary-50' : 'border-ink-200 hover:border-ink-300'}`}>
             <span className={`block text-sm ${current === o.id ? 'font-semibold text-primary-800' : 'font-medium text-ink-800'}`}>{o.t}</span>
             <span className="mt-0.5 block text-xs text-ink-500">{o.d}</span>
           </button>
         ))}
       </div>
+      {!planOk && <p className="mt-2 text-xs text-ink-500">{fr ? 'La suite courtage est incluse dans les plans Pro et Enterprise. ' : 'The brokerage suite comes with the Pro and Enterprise plans. '}<Link to="/app/billing" className="font-semibold text-primary-700 hover:underline">{fr ? 'Voir les plans' : 'See plans'}</Link></p>}
       {busy && <p className="mt-2 flex items-center gap-2 text-sm text-ink-500"><Loader2 size={14} className="animate-spin" /> {fr ? 'Application…' : 'Applying…'}</p>}
       {msg && <p className={`mt-3 text-sm ${msg.ok ? 'text-success-700' : 'text-error-600'}`}>{msg.text}</p>}
     </section>

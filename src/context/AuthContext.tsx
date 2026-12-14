@@ -18,6 +18,8 @@ interface AuthContextValue {
   isPlatformExempt: boolean;
   brandingLogoUrl: string | null;
   refreshOrg: () => Promise<void>;
+  /** Reloads the signed-in profile (after a photo or name change). */
+  refreshProfile: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -136,6 +138,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setLoading(false);
   }
 
+  async function refreshProfile() {
+    if (!user?.id) return;
+    const { data } = await supabase.from('profiles').select('*').eq('id', user.id).maybeSingle();
+    if (data) setProfile(data as Profile);
+  }
+
   async function refreshOrg() {
     if (!profile) return;
     const { data: org } = await supabase
@@ -167,7 +175,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const brandingLogoUrl = organization?.logo_url && organization.branding_enabled ? organization.logo_url : null;
 
   return (
-    <AuthContext.Provider value={{ session, user, profile, organization, loading, language, setLanguage, signOut, isSuperAdmin, isPlatformExempt, brandingLogoUrl, refreshOrg }}>
+    <AuthContext.Provider value={{ session, user, profile, organization, loading, language, setLanguage, signOut, isSuperAdmin, isPlatformExempt, brandingLogoUrl, refreshOrg, refreshProfile }}>
       {children}
     </AuthContext.Provider>
   );

@@ -1,3 +1,4 @@
+import { Avatar } from '@/components/Avatar';
 import { UserCog, UsersRound, ShieldCheck, Plus, Trash2, Loader2, Search, UserPlus, Mail, Phone, Crown } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/context/AuthContext';
@@ -145,9 +146,7 @@ export function EmployeesPage() {
           {filtered.map(emp => (
             <div key={emp.id} className="card p-5 group">
               <div className="flex items-center gap-3 mb-3">
-                <div className={`flex h-12 w-12 items-center justify-center rounded-full text-white text-lg font-bold flex-shrink-0 ${emp.role === 'owner' ? 'bg-warning-500' : 'bg-primary-600'}`}>
-                  {(emp.first_name?.[0] || emp.email[0]).toUpperCase()}
-                </div>
+                <Avatar url={emp.avatar_url} name={emp.first_name || emp.email} size={48} className={emp.role === 'owner' ? 'bg-warning-500' : 'bg-primary-600'} />
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-1.5">
                     <p className="font-bold text-ink-800 truncate">{emp.first_name} {emp.last_name}</p>

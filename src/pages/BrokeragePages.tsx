@@ -14,6 +14,7 @@ import { Loading } from '@/components/Loading';
 import { EmptyState } from '@/components/EmptyState';
 import { DataGrid, type GridColumn, type GridPreset } from '@/components/DataGrid';
 import { QuickCallButton } from '@/components/QuickCallButton';
+import { DialButton } from '@/components/DialButton';
 import { QuickEmailButton } from '@/components/QuickEmailButton';
 import { QuickMessageButton } from '@/components/QuickMessageButton';
 import { CustomerLiveCard } from '@/components/CustomerLiveCard';
@@ -54,7 +55,7 @@ function BrokerageGate({ children }: { children: ReactNode }) {
   const fr = language === 'fr';
   const { hasFeature } = usePlanAccess();
   const brokerage = useIsBrokerage();
-  if (!hasFeature('liveEvents')) return <UpgradeGate language={language} feature={fr ? 'Suite courtage' : 'Brokerage suite'} minPlan="pro" />;
+  if (!hasFeature('brokerage')) return <UpgradeGate language={language} feature={fr ? 'Suite courtage' : 'Brokerage suite'} minPlan="pro" />;
   if (!brokerage) {
     return (
       <EmptyState icon={<Radio size={22} />} title={fr ? 'Activez le mode courtage' : 'Turn on brokerage mode'}
@@ -458,6 +459,7 @@ export function TraderProfilePage() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-1">
+            <DialButton contactId={id} hasPhone={Boolean(c.phone)} />
             <QuickEmailButton to={c.email as string} name={name} target={{ fk: 'contact_id', id }} />
             <QuickCallButton phone={c.phone as string} name={name} record={{ table: 'contacts', id }} />
             <QuickMessageButton phone={c.phone as string} name={name} record={{ table: 'contacts', id }} />
@@ -493,7 +495,7 @@ export function TraderProfilePage() {
                 <TxTable rows={tx.slice(0, 10)} title={fr ? 'Dernières opérations' : 'Latest transactions'} />
                 <AccountsTable accounts={accounts} contactId={id} onChanged={load} />
               </div>
-              <div className="space-y-5"><CustomerLiveCard contactId={id} /><TasksCard relatedType="contact" id={id} /></div>
+              <div className="space-y-5">{(c.external_source === 'fintex' || accounts.some((a) => a.platform === 'fintex')) && <FintexActions contactId={id} />}<CustomerLiveCard contactId={id} /><TasksCard relatedType="contact" id={id} /></div>
             </div>
           )}
           {tab === 'personal' && (
@@ -527,6 +529,70 @@ export function TraderProfilePage() {
         </div>
       </div>
     </BrokerageGate>
+  );
+}
+
+/** Agent actions sent to Fintex through its REST API (the API key's role decides what is allowed). */
+function FintexActions({ contactId }: { contactId: string }) {
+  const { language } = useAuth();
+  const fr = language === 'fr';
+  const [kind, setKind] = useState<'note' | 'message' | 'task' | 'call'>('note');
+  const [f, setF] = useState({ text: '', channel: 'whatsapp', subject: '', title: '', due_at: '', priority: 'normal', outcome: 'answered', duration: '', summary: '' });
+  const [busy, setBusy] = useState(false);
+  const [res, setRes] = useState<{ ok: boolean; msg: string } | null>(null);
+  async function send() {
+    setBusy(true); setRes(null);
+    const input = kind === 'note' ? { text: f.text }
+      : kind === 'message' ? { channel: f.channel, subject: f.subject || undefined, body: f.text }
+      : kind === 'task' ? { title: f.title, description: f.text || undefined, due_at: f.due_at ? new Date(f.due_at).toISOString() : undefined, priority: f.priority }
+      : { outcome: f.outcome, duration_seconds: Number(f.duration || 0), summary: f.summary || undefined, direction: 'outbound' };
+    const r = await callFunction('trading-connector', { action: 'fintex_action', kind, contact_id: contactId, input, idempotency_key: `${contactId}-${kind}-${Date.now()}` });
+    setBusy(false);
+    setRes({ ok: r.ok, msg: r.msg || (r.ok ? 'OK' : 'Erreur') });
+    if (r.ok) { setF((x) => ({ ...x, text: '', subject: '', title: '', summary: '', duration: '' })); window.dispatchEvent(new Event('atlas:activity-logged')); }
+  }
+  const valid = kind === 'note' || kind === 'message' ? f.text.trim().length > 0 : kind === 'task' ? f.title.trim().length > 0 : true;
+  const tabs: [typeof kind, string][] = [['note', fr ? 'Note' : 'Note'], ['message', fr ? 'Message' : 'Message'], ['task', fr ? 'Tâche' : 'Task'], ['call', fr ? 'Appel' : 'Call']];
+  return (
+    <section className="card p-4">
+      <h2 className="card-title">{fr ? 'Agir dans Fintex' : 'Act in Fintex'}</h2>
+      <p className="mt-0.5 text-xs text-ink-500">{fr ? 'Enregistré dans Fintex à votre nom, et dans la chronologie Atlas.' : 'Saved in Fintex under your name, and on the Atlas timeline.'}</p>
+      <div className="mt-3 flex gap-1 rounded-lg bg-ink-50 p-1" role="tablist">
+        {tabs.map(([k, l]) => <button key={k} role="tab" aria-selected={kind === k} onClick={() => setKind(k)} className={`flex-1 rounded-md px-2 py-1 text-xs font-semibold ${kind === k ? 'bg-white text-ink-900 shadow-card' : 'text-ink-500'}`}>{l}</button>)}
+      </div>
+      <div className="mt-3 space-y-2">
+        {kind === 'message' && (
+          <div className="grid grid-cols-2 gap-2">
+            <select className="input text-sm" value={f.channel} onChange={(e) => setF({ ...f, channel: e.target.value })} aria-label={fr ? 'Canal' : 'Channel'}><option value="whatsapp">WhatsApp</option><option value="email">E-mail</option><option value="in_app">{fr ? 'Notification' : 'In-app'}</option></select>
+            {f.channel === 'email' && <input className="input text-sm" placeholder={fr ? 'Objet' : 'Subject'} value={f.subject} onChange={(e) => setF({ ...f, subject: e.target.value })} />}
+          </div>
+        )}
+        {kind === 'task' && (
+          <>
+            <input className="input text-sm" placeholder={fr ? 'Titre de la tâche' : 'Task title'} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} maxLength={200} />
+            <div className="grid grid-cols-2 gap-2">
+              <input type="datetime-local" className="input text-sm" value={f.due_at} onChange={(e) => setF({ ...f, due_at: e.target.value })} aria-label={fr ? 'Échéance' : 'Due'} />
+              <select className="input text-sm" value={f.priority} onChange={(e) => setF({ ...f, priority: e.target.value })} aria-label={fr ? 'Priorité' : 'Priority'}><option value="low">{fr ? 'Basse' : 'Low'}</option><option value="normal">Normal</option><option value="high">{fr ? 'Haute' : 'High'}</option></select>
+            </div>
+          </>
+        )}
+        {kind === 'call' ? (
+          <>
+            <div className="grid grid-cols-2 gap-2">
+              <select className="input text-sm" value={f.outcome} onChange={(e) => setF({ ...f, outcome: e.target.value })} aria-label={fr ? 'Résultat' : 'Outcome'}>
+                {[['answered', fr ? 'Répondu' : 'Answered'], ['no_answer', fr ? 'Pas de réponse' : 'No answer'], ['busy', fr ? 'Occupé' : 'Busy'], ['voicemail', fr ? 'Messagerie' : 'Voicemail'], ['failed', fr ? 'Échec' : 'Failed']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+              <input className="input text-sm" inputMode="numeric" placeholder={fr ? 'Durée (s)' : 'Duration (s)'} value={f.duration} onChange={(e) => setF({ ...f, duration: e.target.value.replace(/\D/g, '') })} />
+            </div>
+            <textarea className="input min-h-[70px] text-sm" placeholder={fr ? 'Résumé de l’appel' : 'Call summary'} value={f.summary} onChange={(e) => setF({ ...f, summary: e.target.value })} maxLength={2000} />
+          </>
+        ) : (
+          <textarea className="input min-h-[80px] text-sm" placeholder={kind === 'task' ? (fr ? 'Description (facultatif)' : 'Description (optional)') : kind === 'message' ? (fr ? 'Votre message au trader' : 'Your message to the trader') : (fr ? 'Votre note' : 'Your note')} value={f.text} onChange={(e) => setF({ ...f, text: e.target.value })} maxLength={4000} />
+        )}
+        <button className="btn-primary btn-sm w-full justify-center" disabled={busy || !valid} onClick={send}>{busy && <Loader2 size={14} className="animate-spin" />}{kind === 'message' ? (fr ? 'Envoyer via Fintex' : 'Send through Fintex') : (fr ? 'Enregistrer dans Fintex' : 'Save in Fintex')}</button>
+        {res && <p className={`flex items-start gap-2 rounded-lg px-3 py-2 text-xs ${res.ok ? 'bg-success-50 text-success-700' : 'bg-error-50 text-error-700'}`}>{res.ok ? <CheckCircle2 size={14} className="mt-0.5 flex-none" /> : <AlertCircle size={14} className="mt-0.5 flex-none" />}{res.msg}</p>}
+      </div>
+    </section>
   );
 }
 
@@ -656,7 +722,8 @@ function CreateAccountModal({ open, onClose, contactId, onDone }: { open: boolea
   const offers = ((conn?.config as Row)?.offers as Row[] | undefined) || [];
   async function create() {
     setBusy(true); setRes(null);
-    const r = await callFunction('trading-connector', { action: 'create_account', id: connId, contact_id: contactId, offer: offer || undefined, group: group || undefined, leverage: leverage || undefined, currency: currency || undefined });
+    const fintex = conn?.platform === 'fintex';
+    const r = await callFunction('trading-connector', { action: 'create_account', id: connId, contact_id: contactId, offer: offer || undefined, group: fintex ? undefined : group || undefined, account_type: fintex && group === 'demo' ? 'demo' : 'live', leverage: leverage || undefined, currency: currency || undefined });
     setBusy(false);
     setRes({ ok: r.ok, msg: r.msg || (r.ok ? 'OK' : 'Erreur') });
     if (r.ok) setTimeout(onDone, 1800);
@@ -670,7 +737,11 @@ function CreateAccountModal({ open, onClose, contactId, onDone }: { open: boolea
           <label className="block text-sm font-medium text-ink-700">{fr ? 'Plateforme' : 'Platform'}
             <select className="input mt-1" value={connId} onChange={(e) => setConnId(e.target.value)}>{conns.map((c) => <option key={String(c.id)} value={String(c.id)}>{String(c.label)} · {platformName(String(c.platform))}</option>)}</select>
           </label>
-          {conn?.platform === 'matchtrader' ? (
+          {conn?.platform === 'fintex' ? (
+            <label className="block text-sm font-medium text-ink-700">{fr ? 'Type de compte' : 'Account type'}
+              <select className="input mt-1" value={group || 'real'} onChange={(e) => setGroup(e.target.value)}><option value="real">{fr ? 'Réel' : 'Live'}</option><option value="demo">Demo</option></select>
+            </label>
+          ) : conn?.platform === 'matchtrader' ? (
             <label className="block text-sm font-medium text-ink-700">{fr ? 'Offre (groupe, devise, levier)' : 'Offer (group, currency, leverage)'}
               <select className="input mt-1" value={offer} onChange={(e) => setOffer(e.target.value)}>
                 <option value="">{fr ? 'Choisir' : 'Pick one'}</option>

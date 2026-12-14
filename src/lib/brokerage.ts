@@ -18,7 +18,7 @@ export function useIsBrokerage() {
 export interface FieldDef { key: string; label: L; secret?: boolean; placeholder?: string; help?: L }
 
 export interface PlatformDef {
-  id: 'mt4' | 'mt5' | 'ctrader' | 'dxtrade' | 'matchtrader' | 'tradingview' | 'custom';
+  id: 'fintex' | 'mt4' | 'mt5' | 'ctrader' | 'dxtrade' | 'matchtrader' | 'tradingview' | 'custom';
   name: string;
   vendor: string;
   docs: string;
@@ -28,6 +28,15 @@ export interface PlatformDef {
 }
 
 export const PLATFORMS: PlatformDef[] = [
+  {
+    id: 'fintex', name: 'Fintex Capital', vendor: 'Liafrik', docs: 'https://fintexcapital.vip/admin/crm',
+    how: { fr: 'Connexion dans les deux sens. Fintex pousse chaque événement signé (clients, KYC, dépôts, retraits, trades, présence, messages) ; Atlas lit clients, comptes, positions, paiements et agit (notes, tâches, messages, appels, ouverture de compte) par l’API REST Fintex.', en: 'Two-way connection. Fintex pushes every signed event (clients, KYC, deposits, withdrawals, trades, presence, messages); Atlas reads clients, accounts, positions, payments and acts (notes, tasks, messages, calls, account opening) through the Fintex REST API.' },
+    baseUrl: { label: { fr: 'Adresse de la plateforme Fintex', en: 'Fintex platform address' }, placeholder: 'https://fintexcapital.vip' },
+    fields: [
+      { key: 'api_key', label: { fr: 'Clé API Fintex (fxc_…)', en: 'Fintex API key (fxc_…)' }, secret: true, help: { fr: 'Fintex > CRM connectors > Create key. Rôle Manager conseillé (lecture des dépôts/retraits).', en: 'Fintex > CRM connectors > Create key. Manager role recommended (reads deposits/withdrawals).' } },
+      { key: 'signing_secret', label: { fr: 'Secret de signature webhook (whsec_…)', en: 'Webhook signing secret (whsec_…)' }, secret: true, help: { fr: 'Fintex > CRM connectors > « Signing secret ». Atlas vérifie X-Fintex-Signature avec.', en: 'Fintex > CRM connectors > “Signing secret”. Atlas checks X-Fintex-Signature with it.' } },
+    ],
+  },
   {
     id: 'mt5', name: 'MetaTrader 5', vendor: 'MetaQuotes', docs: 'https://support.metaquotes.net/en/docs/mt5/api/webapi',
     how: { fr: 'MT5 Web API (accès manager). Session authentifiée par défi, sur une connexion persistante. Comptes, soldes, dépôts/retraits (opérations de solde), positions, ouverture de compte.', en: 'MT5 Web API (manager access). Challenge-authenticated session over a persistent connection. Accounts, balances, deposits/withdrawals (balance deals), positions, account opening.' },
@@ -90,8 +99,13 @@ const TESTED: L = { fr: 'Test réel : un appel authentifié à l’API de l’é
 const TRUNK: L = { fr: 'Trunk SIP : paramètres gardés chiffrés pour votre dialer/PBX. L’enregistrement SIP se vérifie depuis le PBX (une fonction web ne parle pas SIP).', en: 'SIP trunk: parameters kept encrypted for your dialer/PBX. SIP registration is checked from the PBX (a web function cannot speak SIP).' };
 const trunk = (id: string, name: string, docs?: string): ProviderDef => ({ id, name, kind: 'sip', docs, note: TRUNK, fields: [F.sipHost, F.sipPort, F.transport, F.sipUser, F.sipPass, F.callerId, F.prefix] });
 
+const PHONE_CODE: FieldDef = { key: 'phone_code', label: { fr: 'Indicatif par défaut', en: 'Default country code' }, placeholder: '1', help: { fr: 'Utilisé par external_dial pour l’appel en un clic.', en: 'Used by external_dial for click-to-call.' } };
+
 export const DIALERS: ProviderDef[] = [
-  { id: 'vicidial', name: 'VICIdial', kind: 'dialer', docs: 'https://vicidial.org/docs/NON-AGENT_API.txt', note: { fr: 'Test réel par l’API non-agent (function=version).', en: 'Real test through the non-agent API (function=version).' }, fields: [F.server, F.apiUser, F.apiPass] },
+  { id: 'threecx', name: '3CX', kind: 'dialer', docs: 'https://www.3cx.com/docs/call-control-api/', note: { fr: 'API Call Control (V20) : test réel du jeton, appel en un clic depuis le poste de l’agent. Licence 8SC+ Enterprise requise par 3CX.', en: 'Call Control API (V20): real token test, click-to-call from the agent’s extension. 3CX requires an 8SC+ Enterprise licence.' }, fields: [{ key: 'pbx_url', label: { fr: 'Adresse du PBX', en: 'PBX address' }, placeholder: 'https://votre-pbx.3cx.fr' }, { key: 'client_id', label: { fr: 'Client ID (application API)', en: 'Client ID (API application)' }, secret: true, help: { fr: '3CX > Intégrations > API > Ajouter, cochez « Call Control API ».', en: '3CX > Integrations > API > Add, tick “Call Control API”.' } }, { key: 'client_secret', label: { fr: 'Clé secrète', en: 'Secret key' }, secret: true }] },
+  { id: 'voiso', name: 'Voiso', kind: 'dialer', docs: 'https://developers.voiso.com/rest/api-endpoints/click-2-call/startcall', note: { fr: 'Appel en un clic par l’API click2call (clé du centre de contact) : l’appel part dans le panneau agent Voiso. Voiso n’offre pas de test sans appeler : la clé est vérifiée au premier appel.', en: 'Click-to-call through the click2call API (contact center key): the call starts in the Voiso agent panel. Voiso has no test without calling: the key is checked on the first call.' }, fields: [{ key: 'cluster', label: { fr: 'Cluster', en: 'Cluster' }, placeholder: 'cluster1' }, { key: 'api_key', label: { fr: 'Clé API du centre de contact', en: 'Contact center API key' }, secret: true }] },
+  { id: 'squaretalk', name: 'Squaretalk', kind: 'dialer', docs: 'https://support.squaretalk.com/portal/en/kb/articles/squaretalk-api', note: { fr: 'Collez l’URL de click-to-call Axiom fournie dans votre portail Squaretalk, avec {extension} et {number} (et {token} si besoin). Vérifiée au premier appel.', en: 'Paste the Axiom click-to-call URL from your Squaretalk portal, with {extension} and {number} (and {token} if needed). Checked on the first call.' }, fields: [{ key: 'c2c_url', label: { fr: 'URL de click-to-call', en: 'Click-to-call URL' }, placeholder: 'https://…?ext={extension}&dest={number}' }, { key: 'c2c_method', label: { fr: 'Méthode (GET ou POST)', en: 'Method (GET or POST)' }, placeholder: 'GET' }, { key: 'api_token', label: { fr: 'Jeton API utilisateur', en: 'User API token' }, secret: true }] },
+  { id: 'vicidial', name: 'VICIdial', kind: 'dialer', docs: 'https://vicidial.org/docs/NON-AGENT_API.txt', note: { fr: 'Test réel par l’API non-agent (function=version) ; appel en un clic par l’API agent (external_dial).', en: 'Real test through the non-agent API (function=version); click-to-call through the agent API (external_dial).' }, fields: [F.server, F.apiUser, F.apiPass, PHONE_CODE] },
   { id: 'convoso', name: 'Convoso', kind: 'dialer', note: ENTERPRISE, fields: [{ key: 'auth_token', label: { fr: 'Jeton API', en: 'API token' }, secret: true }] },
   { id: 'five9', name: 'Five9', kind: 'dialer', note: ENTERPRISE, fields: [{ key: 'domain', label: { fr: 'Domaine', en: 'Domain' } }, { key: 'username', label: { fr: 'Utilisateur', en: 'Username' }, secret: true }, { key: 'password', label: { fr: 'Mot de passe', en: 'Password' }, secret: true }] },
   { id: 'genesys', name: 'Genesys Cloud CX', kind: 'dialer', note: ENTERPRISE, fields: [{ key: 'region', label: { fr: 'Région', en: 'Region' }, placeholder: 'mypurecloud.de' }, F.clientId, F.clientSecret] },
@@ -109,7 +123,7 @@ export const DIALERS: ProviderDef[] = [
   { id: 'eightxeight', name: '8x8', kind: 'dialer', note: ENTERPRISE, fields: [F.apiKey] },
   { id: 'ictbroadcast', name: 'ICTBroadcast', kind: 'dialer', note: NO_PUBLIC_API, fields: [F.server, F.apiUser, F.apiPass] },
   { id: 'osdial', name: 'OSDial', kind: 'dialer', note: NO_PUBLIC_API, fields: [F.server, F.apiUser, F.apiPass] },
-  { id: 'goautodial', name: 'GoAutoDial', kind: 'dialer', note: { fr: 'Basé sur VICIdial : test réel par l’API non-agent.', en: 'VICIdial-based: real test through the non-agent API.' }, fields: [F.server, F.apiUser, F.apiPass] },
+  { id: 'goautodial', name: 'GoAutoDial', kind: 'dialer', note: { fr: 'Basé sur VICIdial : test réel par l’API non-agent, appel en un clic (external_dial).', en: 'VICIdial-based: real test through the non-agent API, click-to-call (external_dial).' }, fields: [F.server, F.apiUser, F.apiPass, PHONE_CODE] },
   { id: 'aavaz', name: 'Aavaz', kind: 'dialer', note: NO_PUBLIC_API, fields: [F.apiKey] },
 ];
 

@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import { hmacHex, safeEqual, sha256Hex } from "../_shared/sign.ts";
+import { handleFintexEnvelope, verifyFintexSignature } from "../_shared/fintex.ts";
 import { type Ctx as TradeCtx, normStatus, upsertAccount, upsertTransaction, upsertPosition, setPresence, num as tnum, str as tstr, isoOrNull } from "../_shared/trading_store.ts";
 
 // Live customer events from any outside platform (trading back office,
@@ -390,6 +391,23 @@ Deno.serve(async (req) => {
 
   let body: Record<string, unknown>;
   try { body = raw ? JSON.parse(raw) : {}; } catch { body = Object.fromEntries(new URLSearchParams(raw)); }
+
+  // ── Fintex Capital: signed envelope { id, type, source: "fintex-capital", data } ──
+  if (source.kind === "trading" && (body.source === "fintex-capital" || req.headers.get("x-fintex-signature"))) {
+    const { data: fc } = await db.from("trading_connections").select("id, platform").eq("org_id", source.org_id).eq("event_source_id", source.id).maybeSingle();
+    const { data: fs } = fc ? await db.from("connector_secrets").select("secret").eq("kind", "trading").eq("connection_id", fc.id).eq("org_id", source.org_id).maybeSingle() : { data: null };
+    const signing = String(((fs?.secret || {}) as Record<string, unknown>).signing_secret || "");
+    if (signing && !(await verifyFintexSignature(raw, req.headers, signing))) {
+      if (fc) await db.from("trading_connections").update({ last_error: "Signature Fintex invalide ou expirée (vérifiez le secret whsec_ saisi dans Atlas)", updated_at: new Date().toISOString() }).eq("id", fc.id);
+      return json({ ok: false, error: "Bad or expired X-Fintex-Signature" }, 401);
+    }
+    const r = await handleFintexEnvelope(db, source.org_id, source.id, fc?.id ?? null, body, source.auto_create_contacts);
+    const now = new Date().toISOString();
+    await db.from("event_sources").update({ last_event_at: now }).eq("id", source.id);
+    if (fc) await db.from("trading_connections").update({ last_success_at: now, last_error: signing ? null : "Événements acceptés sans vérification de signature : collez le secret whsec_ de Fintex dans Atlas.", status: "connected", updated_at: now }).eq("id", fc.id);
+    return json({ ok: true, stored: r.stored ? 1 : 0, type: r.type, signature: signing ? "verified" : "not_configured" });
+  }
+
   const events = adapt(source.kind, body);
   if (!events.length) return json({ ok: true, stored: 0 });
 

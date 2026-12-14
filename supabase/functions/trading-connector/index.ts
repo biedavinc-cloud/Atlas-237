@@ -3,6 +3,7 @@ import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import { ADAPTERS, type ConnRow } from "../_shared/trading_adapters.ts";
 import { sha256Hex, safeEqual } from "../_shared/sign.ts";
 import { upsertAccount } from "../_shared/trading_store.ts";
+import { fintexFetch, fintexError, fintexClientIdByEmail, FINTEX_ACTIONS, FINTEX_REF } from "../_shared/fintex.ts";
 
 // Trading platform connections for brokerages.
 //  - Signed-in callers (JWT): list | save | test | sync | create_account | webhook_key | delete
@@ -21,9 +22,11 @@ const cors = {
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...cors, "Content-Type": "application/json" } });
 type Row = Record<string, unknown>;
 
-const PLATFORMS = ["mt4", "mt5", "ctrader", "dxtrade", "matchtrader", "tradingview", "custom"];
+const PLATFORMS = ["fintex", "mt4", "mt5", "ctrader", "dxtrade", "matchtrader", "tradingview", "custom"];
 const SECRET_FIELDS: Record<string, string[]> = {
   matchtrader: ["api_key"],
+  // Fintex: REST key (fxc_…) + the webhook signing secret (whsec_…) Atlas uses to verify X-Fintex-Signature
+  fintex: ["api_key", "signing_secret"],
   ctrader: ["manager_login", "manager_password", "token"],
   mt5: ["manager_login", "manager_password"],
 };
@@ -68,7 +71,7 @@ Deno.serve(async (req) => {
       .or(`last_sync_at.is.null,last_sync_at.lt.${cutoff}`).order("last_sync_at", { ascending: true, nullsFirst: true }).limit(5);
     const results: Row[] = [];
     for (const c of due || []) {
-      const { data: allowed } = await db.rpc("org_plan_has_feature", { target_org_id: c.org_id, feature: "liveEvents" });
+      const { data: allowed } = await db.rpc("org_plan_has_feature", { target_org_id: c.org_id, feature: "brokerage" });
       if (allowed === false) continue;
       const r = await runSync(db, c as ConnRow & Row, null);
       results.push({ id: c.id, ok: r.ok });
@@ -84,7 +87,7 @@ Deno.serve(async (req) => {
   if (!me?.org_id) return json({ ok: false, msg: "No organization" }, 403);
   const org = me.org_id as string;
   const manage = ["owner", "admin", "manager"].includes(me.role);
-  const { data: allowed } = await db.rpc("org_plan_has_feature", { target_org_id: org, feature: "liveEvents" });
+  const { data: allowed } = await db.rpc("org_plan_has_feature", { target_org_id: org, feature: "brokerage" });
   const { data: exempt } = await db.rpc("is_platform_exempt", { check_user_id: u.user.id }).then((r) => r, () => ({ data: false }));
   if (allowed === false && !exempt) return json({ ok: false, msg: "La suite courtage demande le plan Pro ou Enterprise." }, 402);
 
@@ -94,12 +97,59 @@ Deno.serve(async (req) => {
   };
 
   if (action === "list") {
-    const { data: conns } = await db.from("trading_connections").select("*").eq("org_id", org).order("created_at");
+    const { data: conns0 } = await db.from("trading_connections").select("*").eq("org_id", org).order("created_at");
+    const srcIds = (conns0 || []).map((c: Row) => c.event_source_id).filter(Boolean) as string[];
+    const { data: srcs } = srcIds.length ? await db.from("event_sources").select("id, last_event_at, key_prefix").in("id", srcIds).eq("org_id", org) : { data: [] };
+    const conns = (conns0 || []).map((c: Row) => { const s = (srcs || []).find((x: Row) => x.id === c.event_source_id) as Row | undefined; return { ...c, last_event_at: s?.last_event_at ?? null, event_key_prefix: s?.key_prefix ?? null }; });
     const { data: runs } = await db.from("connector_sync_runs").select("id, connection_id, action, status, stats, error, started_at, finished_at").eq("org_id", org).eq("kind", "trading").order("started_at", { ascending: false }).limit(30);
     const caps = Object.fromEntries(Object.entries(ADAPTERS).map(([k, a]) => [k, a.capabilities]));
     const { data: secs } = await db.from("connector_secrets").select("connection_id, secret").eq("org_id", org).eq("kind", "trading");
     const hasSecret = Object.fromEntries((secs || []).map((s: Row) => [s.connection_id, Object.keys((s.secret || {}) as Row).filter((k) => (s.secret as Row)[k])]));
     return json({ ok: true, connections: conns || [], runs: runs || [], capabilities: caps, secrets_set: hasSecret, can_manage: manage });
+  }
+
+  if (action === "fintex_action") {
+    // An agent acts on Fintex (note, task, message, call log, account opening) for a trader they can see.
+    const kind = String(body.kind || "");
+    const spec = FINTEX_ACTIONS[kind];
+    if (!spec) return json({ ok: false, msg: "Action inconnue" }, 400);
+    const contactId = String(body.contact_id || "");
+    const { data: visible } = await userClient.from("contacts_v").select("id").eq("id", contactId).maybeSingle();
+    if (!visible) return json({ ok: false, msg: "Trader introuvable ou hors de votre portefeuille." }, 404);
+    const { data: c } = await db.from("contacts").select("id, email, external_source, external_id").eq("id", contactId).eq("org_id", org).maybeSingle();
+    const { data: fc } = await db.from("trading_connections").select("id, base_url, status").eq("org_id", org).eq("platform", "fintex").order("created_at").limit(1).maybeSingle();
+    if (!fc) return json({ ok: false, msg: "Aucune connexion Fintex." });
+    const { data: fs } = await db.from("connector_secrets").select("secret").eq("kind", "trading").eq("connection_id", fc.id).eq("org_id", org).maybeSingle();
+    const apiKey = String(((fs?.secret || {}) as Row).api_key || "");
+    if (!apiKey) return json({ ok: false, msg: "Ajoutez la clé API Fintex (fxc_…) dans Plateformes de trading > Fintex." });
+    let clientRef = c?.external_source === FINTEX_REF ? (c.external_id as string | null) : null;
+    if (!clientRef) {
+      clientRef = await fintexClientIdByEmail(fc.base_url || "", apiKey, c?.email);
+      if (!clientRef) return json({ ok: false, msg: "Ce trader n’existe pas côté Fintex (aucun client avec cet e-mail)." });
+      if (!c?.external_source) await db.from("contacts").update({ external_source: FINTEX_REF, external_id: clientRef }).eq("id", contactId).eq("org_id", org);
+    }
+    const input = (body.input && typeof body.input === "object" ? body.input : {}) as Row;
+    const clean: Row = {};
+    for (const [k, v] of Object.entries(input)) if (typeof v === "string" ? v.trim() : v !== undefined && v !== null) clean[k] = typeof v === "string" ? v.trim().slice(0, 4000) : v;
+    const { data: me2 } = await db.from("profiles").select("email, first_name, last_name").eq("id", u.user.id).maybeSingle();
+    const agentName = `${me2?.first_name || ""} ${me2?.last_name || ""}`.trim() || me2?.email || u.user.email || "Atlas";
+    const r = await fintexFetch(fc.base_url || "", apiKey, "POST", `/clients/${encodeURIComponent(clientRef)}/${spec.path}`, clean, `${agentName} <${me2?.email || u.user.email}>`, String(body.idempotency_key || crypto.randomUUID()));
+    if (r.status !== 200 && r.status !== 201 && r.status !== 202) {
+      const msg = r.status === 403 ? `Votre clé Fintex n’a pas le droit ${spec.scope} (rôle de la clé).` : `Fintex : ${fintexError(r)}`;
+      return json({ ok: false, msg });
+    }
+    const d = (r.json.data || {}) as Row;
+    const label = kind === "note" ? "Note" : kind === "task" ? "Tâche" : kind === "message" ? `Message ${String(clean.channel || "")}` : kind === "call" ? "Appel" : "Compte";
+    const actType = kind === "call" ? "call" : kind === "message" ? (clean.channel === "whatsapp" ? "whatsapp" : clean.channel === "email" ? "email" : "note") : "note";
+    if (kind !== "account") {
+      await db.from("activities").insert({
+        org_id: org, contact_id: contactId, user_id: u.user.id, type: actType, title: `${label} envoyé(e) à Fintex`.slice(0, 200),
+        description: String(clean.text || clean.body || clean.summary || clean.title || "").slice(0, 4000) || null, status: "completed", completed_at: new Date().toISOString(),
+        performed_by: "user", metadata: { provider: "fintex", fintex_id: d.id ?? null, action: kind, channel: clean.channel ?? null, duration: clean.duration_seconds ?? null, recording_url: clean.recording_url ?? null },
+      });
+    }
+    const pending = r.status === 202 || d.request_id;
+    return json({ ok: true, msg: pending ? "Demande envoyée : elle attend la confirmation du desk Fintex." : `${label} enregistré(e) dans Fintex.`, data: d });
   }
 
   if (!manage && action !== "create_account") return json({ ok: false, msg: "Réservé au propriétaire, aux administrateurs et aux managers." }, 403);
@@ -109,7 +159,7 @@ Deno.serve(async (req) => {
     if (!PLATFORMS.includes(platform)) return json({ ok: false, msg: "Plateforme inconnue" }, 400);
     const adapter = ADAPTERS[platform];
     const label = String(body.label || "").trim().slice(0, 80) || platform.toUpperCase();
-    const base_url = body.base_url ? String(body.base_url).trim().slice(0, 300) : null;
+    const base_url = body.base_url ? String(body.base_url).trim().slice(0, 300) : platform === "fintex" ? "https://fintexcapital.vip" : null;
     if (base_url && !/^https:\/\//i.test(base_url)) return json({ ok: false, msg: "L’adresse de l’API doit commencer par https://" }, 400);
     const config = (body.config && typeof body.config === "object" ? body.config : {}) as Row;
     const cleanCfg: Row = {};
@@ -168,14 +218,15 @@ Deno.serve(async (req) => {
     // the caller must be able to see the trader (portfolio rules): read through their own RLS
     const { data: visible } = await userClient.from("contacts_v").select("id").eq("id", contactId).maybeSingle();
     if (!visible) return json({ ok: false, msg: "Trader introuvable ou hors de votre portefeuille." }, 404);
-    const { data: c } = await db.from("contacts").select("id, first_name, last_name, email, phone, country").eq("id", contactId).eq("org_id", org).maybeSingle();
+    const { data: c } = await db.from("contacts").select("id, first_name, last_name, email, phone, country, external_source, external_id").eq("id", contactId).eq("org_id", org).maybeSingle();
     if (!c) return json({ ok: false, msg: "Trader introuvable" }, 404);
     const { data: run } = await db.from("connector_sync_runs").insert({ org_id: org, kind: "trading", connection_id: conn.id, action: "create_account", status: "running", triggered_by: u.user.id }).select("id").single();
     try {
       const out = await adapter.createAccount({ db, org, platform: conn.platform, connectionId: conn.id }, conn, secret, {
-        contact: { email: c.email, first_name: c.first_name || "", last_name: c.last_name || "", phone: c.phone, country: c.country },
+        contact: { email: c.email, first_name: c.first_name || "", last_name: c.last_name || "", phone: c.phone, country: c.country, external_source: c.external_source, external_id: c.external_id },
         offer: body.offer ? String(body.offer) : undefined, group: body.group ? String(body.group) : undefined,
         currency: body.currency ? String(body.currency) : undefined, leverage: body.leverage ? Number(body.leverage) : undefined,
+        account_type: body.account_type === "demo" ? "demo" : "live",
       });
       const acc = await upsertAccount({ db, org, platform: conn.platform, connectionId: conn.id }, { login: out.login, external_id: out.external_id, email: c.email, source: "crm", raw: out.info });
       if (acc && !acc.contact_id) await db.from("trading_accounts").update({ contact_id: c.id }).eq("id", acc.id).eq("org_id", org);

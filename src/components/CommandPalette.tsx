@@ -1,3 +1,4 @@
+import { usePlanAccess } from '@/lib/plans';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Search, CornerDownLeft, Sparkles, Plus } from 'lucide-react';
@@ -22,7 +23,8 @@ interface Entry {
  */
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { language, isSuperAdmin, organization } = useAuth();
-  const isBrokerage = organization?.business_type === 'brokerage';
+  const { hasFeature } = usePlanAccess();
+  const isBrokerage = organization?.business_type === 'brokerage' && hasFeature('brokerage');
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);

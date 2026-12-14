@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import type { Factor } from '@supabase/supabase-js';
 import { Bell, ScrollText, CreditCard, Gauge, Sparkles, ArrowRight, CheckCircle2, Loader2, Upload, ShieldCheck, Building2, User, Lock, Image as ImageIcon, Smartphone, Monitor, Globe } from 'lucide-react';
+import { Avatar } from '@/components/Avatar';
 import { useAuth } from '@/context/AuthContext';
 import { supabase } from '@/lib/supabase';
 import { askAtlas } from '@/lib/askAtlas';
@@ -375,8 +376,68 @@ const LANGUAGE_OPTIONS: { value: Language; label: string }[] = [
   { value: 'ar', label: 'العربية' },
 ];
 
+/** Profile photo: own folder of the public "avatars" bucket (migration 066), 2 MB, PNG/JPG/WEBP/GIF. */
+function AvatarField({ language, profile }: { language: Language; profile: Profile | null }) {
+  const { refreshProfile } = useAuth();
+  const fr = language === 'fr';
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const name = `${profile?.first_name || ''} ${profile?.last_name || ''}`.trim() || profile?.email || '';
+  async function upload(file: File) {
+    if (!profile) return;
+    setErr(null);
+    if (!/^image\/(png|jpe?g|webp|gif)$/.test(file.type)) { setErr(fr ? 'Format accepté : PNG, JPG, WEBP ou GIF.' : 'Accepted: PNG, JPG, WEBP or GIF.'); return; }
+    if (file.size > 2 * 1024 * 1024) { setErr(fr ? '2 Mo maximum.' : '2 MB maximum.'); return; }
+    setBusy(true);
+    const ext = file.type === 'image/jpeg' ? 'jpg' : file.type.split('/')[1];
+    const path = `${profile.id}/avatar-${Date.now()}.${ext}`;
+    let url: string | null = null;
+    const up = await supabase.storage.from('avatars').upload(path, file, { upsert: false, contentType: file.type, cacheControl: '31536000' });
+    if (!up.error) url = supabase.storage.from('avatars').getPublicUrl(path).data.publicUrl;
+    else if (IS_DEMO) url = await new Promise<string>((res) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.readAsDataURL(file); });
+    if (!url) { setBusy(false); setErr(up.error?.message || 'Upload failed'); return; }
+    const { error } = await supabase.from('profiles').update({ avatar_url: url }).eq('id', profile.id);
+    // keep only the current photo
+    if (!error && !IS_DEMO) {
+      const { data: old } = await supabase.storage.from('avatars').list(profile.id, { limit: 50 });
+      const stale = (old || []).map((o) => `${profile.id}/${o.name}`).filter((p) => p !== path);
+      if (stale.length) await supabase.storage.from('avatars').remove(stale);
+    }
+    setBusy(false);
+    if (error) { setErr(error.message); return; }
+    await refreshProfile();
+  }
+  async function remove() {
+    if (!profile) return;
+    setBusy(true); setErr(null);
+    const { error } = await supabase.from('profiles').update({ avatar_url: null }).eq('id', profile.id);
+    if (!IS_DEMO) {
+      const { data: old } = await supabase.storage.from('avatars').list(profile.id, { limit: 50 });
+      if (old?.length) await supabase.storage.from('avatars').remove(old.map((o) => `${profile.id}/${o.name}`));
+    }
+    setBusy(false);
+    if (error) setErr(error.message); else await refreshProfile();
+  }
+  return (
+    <div className="mb-5 flex flex-wrap items-center gap-4">
+      <Avatar url={profile?.avatar_url} name={name} size={64} />
+      <div className="space-y-1">
+        <div className="flex flex-wrap gap-2">
+          <label className={`btn-secondary btn-sm cursor-pointer ${busy ? 'pointer-events-none opacity-60' : ''}`}>
+            {busy ? (fr ? 'Envoi…' : 'Uploading…') : profile?.avatar_url ? (fr ? 'Changer la photo' : 'Change photo') : (fr ? 'Ajouter une photo' : 'Add a photo')}
+            <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="sr-only" disabled={busy} onChange={(e) => { const f = e.target.files?.[0]; if (f) upload(f); e.target.value = ''; }} />
+          </label>
+          {profile?.avatar_url && <button type="button" className="btn-ghost btn-sm text-error-600" disabled={busy} onClick={remove}>{fr ? 'Retirer' : 'Remove'}</button>}
+        </div>
+        <p className="text-xs text-ink-500">{fr ? 'PNG, JPG, WEBP ou GIF, 2 Mo maximum. Visible par votre équipe.' : 'PNG, JPG, WEBP or GIF, 2 MB max. Visible to your team.'}</p>
+        {err && <p className="text-xs text-error-600">{err}</p>}
+      </div>
+    </div>
+  );
+}
+
 function ProfileTab({ language, profile }: { language: Language; profile: Profile | null }) {
-  const { setLanguage } = useAuth();
+  const { setLanguage, refreshProfile } = useAuth();
   const [firstName, setFirstName] = useState(profile?.first_name || '');
   const [lastName, setLastName] = useState(profile?.last_name || '');
   const [phone, setPhone] = useState(profile?.phone || '');
@@ -412,6 +473,7 @@ function ProfileTab({ language, profile }: { language: Language; profile: Profil
     if (!error) {
       setLanguage(langDraft);
       setSaved(true);
+      await refreshProfile();
     }
     setSaving(false);
   }
@@ -419,6 +481,7 @@ function ProfileTab({ language, profile }: { language: Language; profile: Profil
   return (
     <div className="card p-6">
       <h3 className="font-bold text-ink-800 mb-4">{language === 'fr' ? 'Profil' : 'Profile'}</h3>
+      <AvatarField language={language} profile={profile} />
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
           <label className="label">{t('auth.firstName', language)}</label>
@@ -1018,7 +1081,7 @@ export function BillingPage() {
   const plans = [
     { name: PLAN_PRICES.starter.label, key: 'starter', price: PLAN_PRICES.starter.monthly, annualPrice: PLAN_PRICES.starter.annual, features: [L('5 employés IA', '5 AI employees'), L('3 utilisateurs', '3 users'), L('Contacts illimités', 'Unlimited contacts'), L('Pipelines de ventes', 'Sales pipelines'), L('Export de données', 'Data export')] },
     { name: PLAN_PRICES.growth.label, key: 'growth', price: PLAN_PRICES.growth.monthly, annualPrice: PLAN_PRICES.growth.annual, features: [L('15 employés IA', '15 AI employees'), L('10 utilisateurs', '10 users'), L('Devis, factures & tickets', 'Quotes, invoices & tickets'), L('Workflows automatisés', 'Workflow automation'), L('API, webhooks & support prioritaire', 'API, webhooks & priority support'), L('Demandes d’avis clients', 'Customer review requests')] },
-    { name: PLAN_PRICES.pro.label, key: 'pro', price: PLAN_PRICES.pro.monthly, annualPrice: PLAN_PRICES.pro.annual, features: [L('Employés IA illimités', 'Unlimited AI employees'), L('25 utilisateurs', '25 users'), L('Analytique avancée & insights IA', 'Advanced analytics & AI insights'), L('Tableaux de bord & base de connaissances', 'Custom dashboards & knowledge base'), L('SSO / SAML + délais SLA tickets', 'SSO / SAML + ticket SLA timers'), L('Contacts masqués, portefeuilles & distribution', 'Hidden contacts, portfolios & distribution'), L('Activité client en direct + adresse dédiée', 'Live customer activity + dedicated address')] },
+    { name: PLAN_PRICES.pro.label, key: 'pro', price: PLAN_PRICES.pro.monthly, annualPrice: PLAN_PRICES.pro.annual, features: [L('Employés IA illimités', 'Unlimited AI employees'), L('25 utilisateurs', '25 users'), L('Analytique avancée & insights IA', 'Advanced analytics & AI insights'), L('Tableaux de bord & base de connaissances', 'Custom dashboards & knowledge base'), L('SSO / SAML + délais SLA tickets', 'SSO / SAML + ticket SLA timers'), L('Contacts masqués, portefeuilles & distribution', 'Hidden contacts, portfolios & distribution'), L('Activité client en direct + adresse dédiée', 'Live customer activity + dedicated address'), L('Suite courtage (traders, plateformes, dialers)', 'Brokerage suite (traders, platforms, dialers)')] },
     { name: PLAN_PRICES.enterprise.label, key: 'enterprise', price: PLAN_PRICES.enterprise.monthly, annualPrice: PLAN_PRICES.enterprise.annual, features: [L('Accès complet à tous les modules', 'Full access to every module'), L('Marque blanche : votre domaine et vos e-mails', 'White label: your domain and e-mails'), L('Utilisateurs illimités', 'Unlimited users'), L('Gestionnaire dédié', 'Dedicated manager')] },
   ] as const;
 

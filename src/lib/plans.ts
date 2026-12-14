@@ -45,6 +45,7 @@ const UNLIMITED_FEATURES: PlanFeatures = {
   reviews: true,
   workspaceControls: true,
   liveEvents: true,
+  brokerage: true,
   exportData: true,
   customRoles: true,
   salesCodeTracking: true,
@@ -78,6 +79,8 @@ export interface PlanFeatures {
   workspaceControls: boolean;
   /** Live customer events from outside platforms (Pro+). */
   liveEvents: boolean;
+  /** Brokerage suite: traders, trading platforms, dialers & SIP, contact center (Pro & Enterprise). */
+  brokerage: boolean;
   exportData: boolean;
   customRoles: boolean;
   salesCodeTracking: boolean;
@@ -113,6 +116,7 @@ export const PLAN_FEATURES: Record<Plan, PlanFeatures> = {
     reviews: false,
     workspaceControls: false,
     liveEvents: false,
+    brokerage: false,
     exportData: true,
     customRoles: false,
     salesCodeTracking: false,
@@ -146,6 +150,7 @@ export const PLAN_FEATURES: Record<Plan, PlanFeatures> = {
     reviews: true,
     workspaceControls: false,
     liveEvents: false,
+    brokerage: false,
     exportData: true,
     customRoles: true,
     salesCodeTracking: true,
@@ -173,6 +178,7 @@ export const PLAN_FEATURES: Record<Plan, PlanFeatures> = {
     reviews: true,
     workspaceControls: true,
     liveEvents: true,
+    brokerage: true,
     exportData: true,
     customRoles: true,
     salesCodeTracking: true,
@@ -200,6 +206,7 @@ export const PLAN_FEATURES: Record<Plan, PlanFeatures> = {
     reviews: true,
     workspaceControls: true,
     liveEvents: true,
+    brokerage: true,
     exportData: true,
     customRoles: true,
     salesCodeTracking: true,
