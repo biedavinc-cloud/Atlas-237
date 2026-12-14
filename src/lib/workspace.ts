@@ -15,8 +15,10 @@ export type { Role };
 export interface CustomField {
   key: string;
   label: string;
-  type: 'text' | 'number' | 'date' | 'select';
+  type: 'text' | 'number' | 'date' | 'select' | 'multiselect' | 'checkbox' | 'url' | 'email' | 'phone' | 'currency' | 'textarea';
   options?: string[];
+  /** ISO 4217 code for 'currency' fields (amount stored as a number). */
+  currency?: string;
   applies: ('contacts' | 'leads')[];
 }
 
@@ -87,11 +89,12 @@ export function useWorkspaceSettings(): WorkspaceSettings {
 /** Form fields for the org's custom fields ("cf:<key>" → custom_fields jsonb). */
 export function useCustomFormFields(table: 'contacts' | 'leads'): FormField[] {
   const ws = useWorkspaceSettings();
-  return (ws.custom_fields || []).filter((c) => c.applies.includes(table)).map((c) => ({
+  return (ws.custom_fields || []).filter((c) => c.applies.includes(table)).map((c): FormField => ({
     key: `cf:${c.key}`,
     label: c.label,
-    type: c.type === 'select' ? 'select' : c.type,
-    options: c.type === 'select' ? [{ value: '', label: '—' }, ...(c.options || []).map((o) => ({ value: o, label: o }))] : undefined,
+    type: c.type === 'currency' ? 'number' : c.type === 'phone' ? 'tel' : c.type,
+    suffix: c.type === 'currency' ? (c.currency || '').toUpperCase() || undefined : undefined,
+    options: c.type === 'select' || c.type === 'multiselect' ? [...(c.type === 'select' ? [{ value: '', label: '—' }] : []), ...(c.options || []).map((o) => ({ value: o, label: o }))] : undefined,
   }));
 }
 

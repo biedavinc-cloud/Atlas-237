@@ -10,6 +10,7 @@
 import { buildSeed, buildBrokerageSeed, DEMO_ORG_ID, DEMO_USER_ID, DEMO_EMAIL } from './seed';
 import { translateSeed } from './seedEn';
 import { DEMO_DB_KEY, exitDemo } from './mode';
+import { DEFAULT_DISPOSITIONS } from '../dispositionsData';
 
 type Row = Record<string, unknown>;
 type DB = Record<string, Row[]>;
@@ -308,6 +309,34 @@ function rpc(name: string, args?: Record<string, unknown>): Promise<{ data: unkn
     return Promise.resolve({ data: type, error: null });
   }
   if (name === 'seed_brokerage_roles') return Promise.resolve({ data: 0, error: null });
+  if (name === 'org_call_dispositions' || name === 'set_call_dispositions') {
+    const org = tableRows('organizations')[0] as Record<string, unknown> | undefined;
+    if (name === 'set_call_dispositions' && org) {
+      const list = Array.isArray(args?.p_list) && (args?.p_list as unknown[]).length ? args?.p_list : null;
+      const ws = { ...((org.workspace_settings as Record<string, unknown>) || {}) };
+      if (list) ws.call_dispositions = list; else delete ws.call_dispositions;
+      org.workspace_settings = ws; persist();
+    }
+    const saved = (org?.workspace_settings as Record<string, unknown> | undefined)?.call_dispositions;
+    return Promise.resolve({ data: Array.isArray(saved) && saved.length ? saved : DEFAULT_DISPOSITIONS, error: null });
+  }
+  if (name === 'log_call_outcome') {
+    // Same effect as the SQL function, on the in-memory tables (fictional data only).
+    const now = new Date().toISOString();
+    const disp = DEFAULT_DISPOSITIONS.find((d) => d.key === args?.p_disposition) || DEFAULT_DISPOSITIONS[0];
+    const meta = { disposition: disp.key, disposition_kind: disp.kind, disposition_at: now, note: args?.p_note || undefined, duration: args?.p_duration_s || undefined, source: 'manual', direction: 'outbound' };
+    let id = args?.p_activity_id as string | undefined;
+    const acts = tableRows('activities') as Record<string, unknown>[];
+    const existing = id ? acts.find((a) => a.id === id) : undefined;
+    if (existing) { existing.metadata = { ...((existing.metadata as object) || {}), ...meta }; existing.title = `${existing.title || 'Appel'} · ${disp.fr}`; }
+    else {
+      id = uuid();
+      acts.unshift({ id, org_id: DEMO_ORG_ID, contact_id: args?.p_contact_id ?? null, lead_id: args?.p_lead_id ?? null, user_id: DEMO_USER_ID, type: 'call', title: `Appel · ${disp.fr}`, description: args?.p_note || null, status: 'completed', completed_at: now, created_at: now, metadata: meta });
+    }
+    if (args?.p_callback_at) tableRows('tasks').unshift({ id: uuid(), org_id: DEMO_ORG_ID, title: `Rappeler (${disp.fr})`, priority: 'high', status: 'pending', assignee_id: DEMO_USER_ID, due_date: args.p_callback_at, related_type: args?.p_contact_id ? 'contact' : 'lead', related_id: args?.p_contact_id ?? args?.p_lead_id, tags: ['callback'], created_at: now });
+    persist();
+    return Promise.resolve({ data: id, error: null });
+  }
   const trialEnd = new Date(Date.now() + 14 * 86400000).toISOString();
   const answers: Record<string, unknown> = {
     is_super_admin: false,          // Super Admin never exists in the demo

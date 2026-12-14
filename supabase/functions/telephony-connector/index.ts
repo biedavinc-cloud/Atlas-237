@@ -361,16 +361,18 @@ Deno.serve(async (req) => {
     const { data: s2 } = await db.from("connector_secrets").select("secret").eq("kind", "telephony").eq("connection_id", c.id).maybeSingle();
     let r: { ok: boolean; msg: string; call_id?: string | null };
     try { r = await p.dial((c.config || {}) as Row, (s2?.secret || {}) as Row, ext, number); } catch (e) { r = { ok: false, msg: (e as Error).message }; }
+    let activityId: string | null = null;
     if (r.ok) {
-      await db.from("activities").insert({
+      const { data: act } = await db.from("activities").insert({
         org_id: org, [table === "leads" ? "lead_id" : "contact_id"]: rid, user_id: u.user.id, type: "call", title: `Appel sortant via ${c.label}`.slice(0, 200),
         status: "completed", completed_at: new Date().toISOString(), performed_by: "user", metadata: { provider: c.provider, direction: "outbound", extension: ext, call_id: r.call_id ?? null },
-      });
+      }).select("id").single();
+      activityId = (act?.id as string | undefined) ?? null;
       await db.from("agent_status").upsert({ user_id: u.user.id, org_id: org, status: "on_call", source: String(c.provider), updated_at: new Date().toISOString() }, { onConflict: "user_id" });
     } else if (c.status === "configured") {
       await db.from("telephony_connections").update({ last_error: r.msg.slice(0, 300) }).eq("id", c.id).eq("org_id", org);
     }
-    return json({ ok: r.ok, msg: r.msg });
+    return json({ ok: r.ok, msg: r.msg, activity_id: activityId });
   }
 
   if (!manage) return json({ ok: false, msg: "Réservé au propriétaire et aux administrateurs." }, 403);
@@ -384,6 +386,23 @@ Deno.serve(async (req) => {
     await db.from("connector_secrets").upsert({ kind, connection_id: id, org_id: org, secret: { ...((cur?.secret || {}) as Row), ...patch }, updated_at: new Date().toISOString() });
     return Object.keys(patch);
   };
+
+  if (action === "webhook") {
+    // Address the dialer posts call / agent events to (edge function telephony-webhook). The token is
+    // created once and kept server side; "rotate: true" replaces it (the old address stops working).
+    const { data: c } = await db.from("telephony_connections").select("id, provider, kind").eq("id", String(body.id || "")).eq("org_id", org).maybeSingle();
+    if (!c || c.kind !== "dialer") return json({ ok: false, msg: "Dialer introuvable." }, 404);
+    const { data: cur } = await db.from("connector_secrets").select("secret").eq("kind", "telephony").eq("connection_id", c.id).maybeSingle();
+    const curSecret = (cur?.secret || {}) as Row;
+    let token = String(curSecret.webhook_token || "");
+    if (!token || body.rotate === true) {
+      token = `atlas_tw_${Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => b.toString(16).padStart(2, "0")).join("")}`;
+      await db.from("connector_secrets").upsert({ kind: "telephony", connection_id: c.id, org_id: org, secret: { ...curSecret, webhook_token: token }, updated_at: new Date().toISOString() });
+      await db.from("audit_logs").insert({ org_id: org, actor_type: "user", actor_id: u.user.id, action: body.rotate ? "rotate" : "create", entity_type: "telephony_webhook", entity_id: c.id, entity_name: String(c.provider), source: "telephony-connector" });
+    }
+    const base = `${Deno.env.get("SUPABASE_URL")}/functions/v1/telephony-webhook`;
+    return json({ ok: true, url: `${base}?c=${c.id}&t=${token}`, url_without_token: `${base}?c=${c.id}`, token });
+  }
 
   if (action === "save") {
     const provider = String(body.provider || "");

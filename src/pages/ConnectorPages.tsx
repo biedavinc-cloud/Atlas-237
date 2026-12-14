@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { Link } from 'react-router-dom';
 import {
   Plus, Loader2, RefreshCw, Plug, KeyRound, Trash2, CheckCircle2, AlertCircle, ExternalLink, Copy, Check, PhoneCall, MessageCircle,
-  Headset, Users, ArrowDownLeft, CircleDot, Info, Settings2,
+  Headset, Users, ArrowDownLeft, CircleDot, Info, Settings2, Webhook,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/context/AuthContext';
@@ -14,6 +14,7 @@ import {
   PLATFORMS, DIALERS, SIP_PROVIDERS, CONN_STATUS, AGENT_STATUS, money, ago, tr, type PlatformDef, type ProviderDef, type FieldDef,
 } from '@/lib/brokerage';
 import { BrokerageGate, useTeamPeople, personName } from '@/pages/BrokeragePages';
+import { useDispositions, KIND_STYLE } from '@/components/CallOutcome';
 
 type Row = Record<string, unknown>;
 type Caps = { test: boolean; syncAccounts: boolean; syncTransactions: boolean; syncPositions: boolean; createAccount: boolean; presence: boolean };
@@ -61,7 +62,7 @@ function FieldInputs({ fields, values, set, secretsSet, fr }: { fields: FieldDef
 export function TradingPlatformsPage() {
   const { language } = useAuth();
   const fr = language === 'fr';
-  const [data, setData] = useState<{ connections: Row[]; runs: Row[]; capabilities: Record<string, Caps>; secrets_set: Record<string, string[]>; can_manage: boolean } | null>(null);
+  const [data, setData] = useState<{ connections: Row[]; runs: Row[]; capabilities: Record<string, Caps>; secrets_set: Record<string, string[]>; signing_fingerprints?: Record<string, string[]>; can_manage: boolean } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ platform: PlatformDef; conn?: Row } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -134,7 +135,7 @@ export function TradingPlatformsPage() {
                         </div>
                       )}
                       {result[id] && <div className="mt-3"><Result r={result[id]} /></div>}
-                      {c.platform === 'fintex' && <FintexGuide fr={fr} conn={c} secretsSet={data.secrets_set[id] || []} />}
+                      {c.platform === 'fintex' && <FintexGuide fr={fr} conn={c} secretsSet={data.secrets_set[id] || []} fingerprints={data.signing_fingerprints?.[id] || []} />}
                     </div>
                   );
                 })}
@@ -203,12 +204,13 @@ export function TradingPlatformsPage() {
 const INGEST_URL = `${import.meta.env.VITE_SUPABASE_URL || 'https://wmajotxkrbriudqrkuxr.supabase.co'}/functions/v1/events-ingest?platform=fintex`;
 
 /** Where each Fintex value goes, checked against what is already saved. */
-function FintexGuide({ fr, conn, secretsSet }: { fr: boolean; conn: Row; secretsSet: string[] }) {
+function FintexGuide({ fr, conn, secretsSet, fingerprints }: { fr: boolean; conn: Row; secretsSet: string[]; fingerprints: string[] }) {
   const step = (done: boolean, text: ReactNode) => (
     <li className="flex items-start gap-2"><span className={`mt-0.5 flex h-4 w-4 flex-none items-center justify-center rounded-full text-[10px] font-bold ${done ? 'bg-success-500 text-white' : 'bg-ink-200 text-ink-600'}`}>{done ? '✓' : ''}</span><span>{text}</span></li>
   );
   return (
     <div className="mt-4 rounded-lg border border-ink-100 bg-ink-50/60 p-3 text-xs text-ink-700">
+      <FintexRejections fr={fr} conn={conn} fingerprints={fingerprints} />
       <p className="mb-2 font-semibold text-ink-900">{fr ? 'Relier Fintex et Atlas' : 'Link Fintex and Atlas'}</p>
       <p className="mb-1 font-semibold">{fr ? 'Dans Fintex (CRM connectors > Edit) :' : 'In Fintex (CRM connectors > Edit):'}</p>
       <ol className="mb-3 space-y-1">
@@ -218,10 +220,37 @@ function FintexGuide({ fr, conn, secretsSet }: { fr: boolean; conn: Row; secrets
       </ol>
       <p className="mb-1 font-semibold">{fr ? 'Dans Atlas (bouton « Réglages ») :' : 'In Atlas (“Settings” button):'}</p>
       <ol className="space-y-1">
-        {step(secretsSet.includes('signing_secret'), fr ? 'Collez le « Webhook signing secret » de Fintex (whsec_…) : Atlas refusera tout événement mal signé.' : 'Paste Fintex’s “Webhook signing secret” (whsec_…): Atlas will refuse any badly signed event.')}
+        {step(secretsSet.includes('signing_secret'), <>{fr ? 'Collez le « Webhook signing secret » de Fintex (whsec_…) : Atlas refusera tout événement mal signé. Si plusieurs connexions Fintex envoient vers Atlas, collez leurs secrets séparés par un espace.' : 'Paste Fintex’s “Webhook signing secret” (whsec_…): Atlas will refuse any badly signed event. If several Fintex connections send to Atlas, paste their secrets separated by a space.'}{fingerprints.length > 0 && <span className="ms-1 text-ink-500">{fr ? 'Enregistré :' : 'Saved:'} {fingerprints.map((f) => <code key={f} className="ms-1 rounded bg-white px-1">{f}</code>)}</span>}</>)}
         {step(secretsSet.includes('api_key'), fr ? 'Créez dans Fintex une clé API (rôle Manager conseillé) et collez-la (fxc_…), puis « Tester » et « Synchroniser maintenant ».' : 'Create an API key in Fintex (Manager role recommended), paste it (fxc_…), then “Test” and “Sync now”.')}
       </ol>
       <p className="mt-2 text-ink-500">{fr ? 'Le « Signed commands secret » (whin_…) n’est pas nécessaire : Atlas agit avec la clé API.' : 'The “Signed commands secret” (whin_…) is not needed: Atlas acts with the API key.'}</p>
+    </div>
+  );
+}
+
+const REJECT_REASON: Record<string, { fr: string; en: string }> = {
+  mismatch: { fr: 'le secret whsec_ enregistré dans Atlas ne correspond pas à celui de la connexion Fintex qui envoie', en: 'the whsec_ saved in Atlas does not match the one of the Fintex connection that sends' },
+  stale_timestamp: { fr: 'l’envoi est arrivé plus de 5 minutes après sa signature (horloge du serveur Fintex décalée ?)', en: 'the delivery arrived more than 5 minutes after it was signed (Fintex server clock off?)' },
+  missing_signature: { fr: 'Fintex n’a pas signé l’envoi : vérifiez qu’un secret de signature existe sur la connexion Fintex', en: 'Fintex did not sign the delivery: check the Fintex connection has a signing secret' },
+};
+
+/** Says why Fintex deliveries were refused and how to recover the lost events (Fintex marks a 401 as failed, no retry). */
+function FintexRejections({ fr, conn, fingerprints }: { fr: boolean; conn: Row; fingerprints: string[] }) {
+  const lastRej = conn.last_rejected_at ? new Date(String(conn.last_rejected_at)).getTime() : 0;
+  const lastOk = conn.last_event_at ? new Date(String(conn.last_event_at)).getTime() : 0;
+  if (!lastRej || lastOk > lastRej) return null;
+  const r = (conn.last_rejection || {}) as Row;
+  const reason = REJECT_REASON[String(r.reason)] || REJECT_REASON.mismatch;
+  return (
+    <div className="mb-3 rounded-lg border border-error-200 bg-error-50 p-3 text-error-800" role="alert">
+      <p className="font-semibold">{fr ? `${conn.rejected_count || 1} envoi(s) de Fintex refusé(s)` : `${conn.rejected_count || 1} Fintex deliveries refused`} · {fr ? 'dernier' : 'last'} {new Date(lastRej).toLocaleString(fr ? 'fr-FR' : 'en-GB')}{r.event_type ? ` · ${String(r.event_type)}` : ''}</p>
+      <p className="mt-1">{fr ? 'Raison : ' : 'Reason: '}{reason[fr ? 'fr' : 'en']}.</p>
+      {r.endpoint === 'custom' && <p className="mt-1">{fr ? 'Cet envoi utilise l’ancienne adresse (?platform=custom) : une deuxième connexion Fintex pointe encore vers Atlas. Supprimez-la dans Fintex, ou collez aussi son secret dans Atlas.' : 'This delivery uses the old address (?platform=custom): a second Fintex connection still points to Atlas. Delete it in Fintex, or also paste its secret in Atlas.'}</p>}
+      <ol className="mt-2 list-decimal space-y-0.5 ps-4">
+        <li>{fr ? 'Dans Fintex > CRM connectors, ouvrez la connexion Atlas et copiez le « Webhook signing secret » actuel (ou régénérez-le).' : 'In Fintex > CRM connectors, open the Atlas connection and copy the current “Webhook signing secret” (or regenerate it).'}</li>
+        <li>{fr ? 'Dans Atlas, « Réglages » > collez-le dans « Secret de signature » et enregistrez.' : 'In Atlas, “Settings” > paste it in “Signing secret” and save.'}{fingerprints.length > 0 && <> {fr ? 'Actuellement enregistré :' : 'Currently saved:'} {fingerprints.join(', ')}</>}</li>
+        <li>{fr ? 'Dans Fintex, renvoyez les envois en échec (journal de la connexion) : Atlas les dédoublonne, rien ne sera compté deux fois.' : 'In Fintex, redeliver the failed deliveries (connection log): Atlas de-duplicates them, nothing is counted twice.'}</li>
+      </ol>
     </div>
   );
 }
@@ -316,6 +345,7 @@ export function TelephonyPage() {
   const { data, err, load } = useTelephony();
   const [tab, setTab] = useState<'dialer' | 'sip'>('dialer');
   const [editing, setEditing] = useState<{ def: ProviderDef; conn?: Row } | null>(null);
+  const [hook, setHook] = useState<{ conn: Row; provider: string; name: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [result, setResult] = useState<Record<string, { ok: boolean; msg: string }>>({});
   const catalog = tab === 'dialer' ? DIALERS : SIP_PROVIDERS;
@@ -363,10 +393,12 @@ export function TelephonyPage() {
                         {(c.countries as string[])?.length ? <p className="mt-0.5 text-ink-500">{(c.countries as string[]).join(', ')}</p> : null}
                         {c.cost_per_minute !== null && c.cost_per_minute !== undefined ? <p className="mt-0.5 text-ink-500">{money(Number(c.cost_per_minute), String(c.cost_currency || '') || null, language)} / min</p> : null}
                         {c.last_error ? <p className="mt-0.5 text-error-600">{String(c.last_error)}</p> : null}
+                        {c.last_event_at ? <p className="mt-0.5 text-success-700">{fr ? 'Dernier événement reçu' : 'Last event received'} {ago(String(c.last_event_at), fr)}</p> : null}
                         {data.can_manage && (
                           <div className="mt-2 flex gap-1.5">
                             <button className="btn-secondary btn-sm" disabled={busy === c.id} onClick={() => test(c)}>{busy === c.id ? <Loader2 size={13} className="animate-spin" /> : <Plug size={13} />} {fr ? 'Tester' : 'Test'}</button>
-                            <button className="btn-secondary btn-sm" onClick={() => setEditing({ def, conn: c })}><Settings2 size={13} /></button>
+                            <button className="btn-secondary btn-sm" onClick={() => setEditing({ def, conn: c })} aria-label={fr ? 'Réglages' : 'Settings'}><Settings2 size={13} /></button>
+                            {c.kind === 'dialer' && <button className="btn-secondary btn-sm" onClick={() => setHook({ conn: c, provider: def.id, name: def.name })}><Webhook size={13} /> {fr ? 'Événements' : 'Events'}</button>}
                             <button className="btn-icon h-8 w-8 hover:text-error-600" aria-label={fr ? 'Supprimer' : 'Delete'} onClick={() => del(c)}><Trash2 size={13} /></button>
                           </div>
                         )}
@@ -383,6 +415,7 @@ export function TelephonyPage() {
             </div>
           </>
         )}
+        {hook && <DialerWebhookModal conn={hook.conn} provider={hook.provider} name={hook.name} onClose={() => { setHook(null); load(); }} />}
         {editing && data && <ProviderModal def={editing.def} conn={editing.conn} canDial={Boolean(data.providers[editing.def.id]?.dial)} secretsSet={editing.conn ? data.secrets_set[String(editing.conn.id)] || [] : []} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />}
       </div>
     </BrokerageGate>
@@ -701,6 +734,7 @@ export function ContactCenterPage() {
                 </table></div>
               )}
             </section>
+            <DispositionSummary fr={fr} calls={calls.filter((c) => inTeam(c.user_id as string))} />
             {campaigns.length > 0 && (
               <section className="card overflow-hidden">
                 <div className="card-header"><h2 className="card-title">{fr ? 'Campagnes' : 'Campaigns'}</h2></div>
@@ -717,3 +751,112 @@ export function ContactCenterPage() {
   );
 }
 
+
+/** Call results over the period (dispositions recorded by agents after each call). */
+function DispositionSummary({ fr, calls }: { fr: boolean; calls: Row[] }) {
+  const list = useDispositions();
+  const counts = new Map<string, number>();
+  let without = 0;
+  for (const c of calls) {
+    const d = ((c.metadata || {}) as Row).disposition;
+    if (d) counts.set(String(d), (counts.get(String(d)) || 0) + 1); else without++;
+  }
+  const total = [...counts.values()].reduce((a, b) => a + b, 0);
+  const known = list.filter((d) => counts.has(d.key));
+  const unknown = [...counts.keys()].filter((k) => !list.some((d) => d.key === k));
+  return (
+    <section className="card overflow-hidden">
+      <div className="card-header"><h2 className="card-title">{fr ? 'Résultats d’appel' : 'Call results'}</h2><span className="text-xs text-ink-500">{total} {fr ? 'qualifiés' : 'recorded'}{without ? ` · ${without} ${fr ? 'sans résultat' : 'without result'}` : ''}</span></div>
+      {total === 0 ? <p className="px-5 py-6 text-sm text-ink-500">{fr ? 'Aucun résultat noté sur la période. Après chaque appel, l’agent choisit un résultat (bouton « Appeler » ou « Noter un appel » sur la fiche).' : 'No result recorded in this period. After each call, the agent picks a result (“Call” or “Log a call” on the record).'}</p> : (
+        <ul className="divide-y divide-ink-100">
+          {[...known.map((d) => ({ key: d.key, label: fr ? d.fr : d.en, kind: d.kind })), ...unknown.map((k) => ({ key: k, label: k, kind: 'neutral' as const }))]
+            .sort((a, b) => (counts.get(b.key) || 0) - (counts.get(a.key) || 0))
+            .map((d) => {
+              const n = counts.get(d.key) || 0;
+              const pct = Math.round((n / total) * 100);
+              return (
+                <li key={d.key} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-5 py-2 text-sm">
+                  <div className="min-w-0">
+                    <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${KIND_STYLE[d.kind]}`}>{d.label}</span>
+                    <div className="mt-1 h-1.5 w-full rounded-full bg-ink-100" aria-hidden><div className={`h-1.5 rounded-full ${d.kind === 'positive' ? 'bg-success-500' : d.kind === 'negative' ? 'bg-error-400' : 'bg-ink-400'}`} style={{ width: `${pct}%` }} /></div>
+                  </div>
+                  <span className="tabular text-ink-700">{n} · {pct} %</span>
+                </li>
+              );
+            })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** Where a dialer sends call and agent events (edge function telephony-webhook), with per-provider steps. */
+function DialerWebhookModal({ conn, provider, name, onClose }: { conn: Row; provider: string; name: string; onClose: () => void }) {
+  const { language } = useAuth();
+  const fr = language === 'fr';
+  const [info, setInfo] = useState<{ url: string; url_without_token: string; token: string } | null>(null);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const get = useCallback(async (rotate = false) => {
+    setBusy(true); setErr('');
+    const r = await callFunction<{ url: string; url_without_token: string; token: string }>('telephony-connector', { action: 'webhook', id: conn.id, rotate });
+    setBusy(false);
+    if (!r.ok) { setErr(r.msg || 'Erreur'); return; }
+    setInfo({ url: r.url, url_without_token: r.url_without_token, token: r.token });
+  }, [conn.id]);
+  useEffect(() => { get(); }, [get]);
+  const generic = `POST <URL>
+{ "event": "call.ended",            // call.answered · call.ended · call.missed
+  "call": { "id": "c-98213", "direction": "outbound", "number": "+237677000000",
+            "duration": 95, "recording_url": "https://…", "disposition": "Answered",
+            "wrap_up": "Intéressé", "notes": "…" },
+  "agent": { "email": "agent@exemple.com", "extension": "104" } }
+{ "event": "agent.status", "agent": { "extension": "104", "status": "break" } }`;
+  const threecxBody = `{ "CallType": "[CallType]", "Number": "[Number]", "Agent": "[Agent]",
+  "AgentEmail": "[AgentEmail]", "Duration": "[Duration]",
+  "CallStartTimeUTC": "[CallStartTimeUTC]", "CallEndTimeUTC": "[CallEndTimeUTC]" }`;
+  return (
+    <Modal open onClose={onClose} size="lg" title={`${fr ? 'Événements d’appel' : 'Call events'} · ${name}`} description={fr ? 'Le dialer envoie à Atlas la fin des appels (durée, enregistrement, code de clôture), les appels manqués et l’état des agents.' : 'The dialer sends Atlas the end of calls (duration, recording, wrap-up code), missed calls and agent states.'}>
+      {!info ? (err ? <p role="alert" className="text-sm text-error-700">{err}</p> : <Loader2 size={18} className="animate-spin text-ink-400" />) : (
+        <div className="space-y-4 text-sm text-ink-700">
+          <div>
+            <p className="font-medium text-ink-800">{fr ? 'Adresse du webhook' : 'Webhook address'}</p>
+            <div className="mt-1 flex items-start gap-1"><code className="block flex-1 break-all rounded bg-ink-50 px-2 py-1.5 text-xs">{info.url}</code><CopyBtn text={info.url} /></div>
+            <p className="mt-1 text-xs text-ink-500">{fr ? 'Elle contient un jeton secret : ne la partagez qu’avec le dialer. Si elle a fuité, régénérez-la.' : 'It contains a secret token: only share it with the dialer. If it leaked, regenerate it.'}</p>
+          </div>
+          {provider === 'voiso' && (
+            <ol className="list-decimal space-y-1 ps-5">
+              <li>{fr ? 'Voiso > Administration > Webhooks > nouveau webhook, URL ci-dessus (HTTPS).' : 'Voiso > Administration > Webhooks > new webhook, URL above (HTTPS).'}</li>
+              <li>{fr ? 'Événements : outbound/inbound/dialer.call.answered, .hangup et .ended, et agent.status.update.' : 'Events: outbound/inbound/dialer.call.answered, .hangup and .ended, and agent.status.update.'}</li>
+              <li>{fr ? 'Les agents sont reconnus par leur poste (Réglages du dialer) ou leur e-mail. Un code de clôture Voiso portant le même nom qu’un résultat d’appel Atlas devient ce résultat.' : 'Agents are matched by their extension (dialer settings) or e-mail. A Voiso wrap-up code with the same name as an Atlas call result becomes that result.'}</li>
+            </ol>
+          )}
+          {provider === 'threecx' && (
+            <div className="space-y-2">
+              <ol className="list-decimal space-y-1 ps-5">
+                <li>{fr ? '3CX > Intégrations > CRM : modèle CRM personnalisé (assistant « CRM Template Generator ») avec la journalisation des appels activée.' : '3CX > Integrations > CRM: custom CRM template (“CRM Template Generator” wizard) with call journaling turned on.'}</li>
+                <li>{fr ? 'Scénario ReportCall : requête REST POST vers l’URL ci-dessus, corps JSON :' : 'ReportCall scenario: REST POST to the URL above, JSON body:'}</li>
+              </ol>
+              <pre className="overflow-x-auto rounded bg-ink-50 p-2 text-xs">{threecxBody}</pre>
+              <p className="text-xs text-ink-500">{fr ? '3CX n’envoie pas l’état des agents par webhook (seulement par sa WebSocket Call Control) : l’état reste celui choisi dans Atlas, et passe en appel lors d’un click-to-call.' : '3CX does not send agent states by webhook (only over its Call Control WebSocket): the state stays the one chosen in Atlas, and switches to on call during a click-to-call.'}</p>
+            </div>
+          )}
+          {provider !== 'voiso' && provider !== 'threecx' && (
+            <div className="space-y-2">
+              <p>{provider === 'squaretalk'
+                ? (fr ? 'Squaretalk ne publie pas le format de ses webhooks. Si votre portail (ou votre gestionnaire de compte) permet d’envoyer les appels vers une URL, utilisez ce format, ou un outil comme Make/n8n pour le reformater :' : 'Squaretalk does not publish its webhook format. If your portal (or account manager) can send calls to a URL, use this format, or a tool like Make/n8n to reshape it:')
+                : (fr ? 'Format attendu (JSON, un événement ou { "events": [...] }) :' : 'Expected format (JSON, one event or { "events": [...] }):')}</p>
+              <pre className="overflow-x-auto rounded bg-ink-50 p-2 text-xs">{generic}</pre>
+            </div>
+          )}
+          <p className="text-xs text-ink-500">{fr ? 'Effets : une seule activité par appel (celle du click-to-call est complétée), appel entrant manqué → tâche de rappel (Automatisations), fin d’appel → agent en « post-appel » jusqu’au résultat.' : 'Effects: one activity per call (the click-to-call one is completed), missed inbound call → call-back task (Automations), end of call → agent in “wrap-up” until the result.'}</p>
+          {err && <p role="alert" className="text-sm text-error-700">{err}</p>}
+          <div className="flex justify-between gap-2">
+            <button className="btn-secondary btn-sm" disabled={busy} onClick={() => { if (window.confirm(fr ? 'Régénérer l’adresse ? L’ancienne cessera de fonctionner.' : 'Regenerate the address? The old one will stop working.')) get(true); }}>{fr ? 'Régénérer' : 'Regenerate'}</button>
+            <button className="btn-primary btn-sm" onClick={onClose}>{fr ? 'Fermer' : 'Close'}</button>
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}

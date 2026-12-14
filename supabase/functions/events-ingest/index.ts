@@ -1,7 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
 import { hmacHex, safeEqual, sha256Hex } from "../_shared/sign.ts";
-import { handleFintexEnvelope, verifyFintexSignature } from "../_shared/fintex.ts";
+import { checkFintexSignature, handleFintexEnvelope, splitSecrets } from "../_shared/fintex.ts";
 import { type Ctx as TradeCtx, normStatus, upsertAccount, upsertTransaction, upsertPosition, setPresence, num as tnum, str as tstr, isoOrNull } from "../_shared/trading_store.ts";
 
 // Live customer events from any outside platform (trading back office,
@@ -396,10 +396,26 @@ Deno.serve(async (req) => {
   if (source.kind === "trading" && (body.source === "fintex-capital" || req.headers.get("x-fintex-signature"))) {
     const { data: fc } = await db.from("trading_connections").select("id, platform").eq("org_id", source.org_id).eq("event_source_id", source.id).maybeSingle();
     const { data: fs } = fc ? await db.from("connector_secrets").select("secret").eq("kind", "trading").eq("connection_id", fc.id).eq("org_id", source.org_id).maybeSingle() : { data: null };
-    const signing = String(((fs?.secret || {}) as Record<string, unknown>).signing_secret || "");
-    if (signing && !(await verifyFintexSignature(raw, req.headers, signing))) {
-      if (fc) await db.from("trading_connections").update({ last_error: "Signature Fintex invalide ou expirée (vérifiez le secret whsec_ saisi dans Atlas)", updated_at: new Date().toISOString() }).eq("id", fc.id);
-      return json({ ok: false, error: "Bad or expired X-Fintex-Signature" }, 401);
+    const secrets = splitSecrets(((fs?.secret || {}) as Record<string, unknown>).signing_secret);
+    const signing = secrets.length > 0;
+    if (signing) {
+      const chk = await checkFintexSignature(raw, req.headers, secrets);
+      if (!chk.ok) {
+        const why = chk.reason === "missing_signature"
+          ? "Fintex n’a pas signé l’envoi (en-têtes X-Fintex-Timestamp / X-Fintex-Signature absents)."
+          : chk.reason === "stale_timestamp"
+            ? `Envoi trop ancien ou horloge décalée (${chk.age ?? "?"} s, maximum 300 s).`
+            : "Le secret whsec_ enregistré dans Atlas ne correspond pas à celui de cette connexion Fintex : recopiez le secret actuel de Fintex dans Atlas.";
+        if (fc) {
+          const { data: cur } = await db.from("trading_connections").select("rejected_count").eq("id", fc.id).maybeSingle();
+          await db.from("trading_connections").update({
+            last_error: why, last_rejected_at: new Date().toISOString(), rejected_count: Number(cur?.rejected_count || 0) + 1,
+            last_rejection: { reason: chk.reason, event_type: req.headers.get("x-fintex-event") || (body.type as string) || null, delivery_id: req.headers.get("x-fintex-delivery") || (body.id as string) || null, endpoint: url.searchParams.get("platform") || null, timestamp_age_s: chk.age },
+            updated_at: new Date().toISOString(),
+          }).eq("id", fc.id);
+        }
+        return json({ ok: false, error: chk.reason === "mismatch" ? "X-Fintex-Signature does not match the signing secret stored in Atlas" : chk.reason === "stale_timestamp" ? "X-Fintex-Timestamp older than 5 minutes" : "Missing X-Fintex-Signature" }, 401);
+      }
     }
     const r = await handleFintexEnvelope(db, source.org_id, source.id, fc?.id ?? null, body, source.auto_create_contacts);
     const now = new Date().toISOString();

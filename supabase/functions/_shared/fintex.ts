@@ -51,12 +51,25 @@ export const fintexError = (r: { status: number; json: Row; text: string }) =>
   String(((r.json.error || {}) as Row).message || r.json.message || r.json.error || r.text || `HTTP ${r.status}`).slice(0, 300);
 
 /** Same check as Fintex's own verifyInbound: HMAC of "<ts>.<raw>", 5-minute window. */
-export async function verifyFintexSignature(raw: string, headers: Headers, secret: string): Promise<boolean> {
+export type FintexSigCheck = { ok: boolean; reason: "ok" | "missing_signature" | "stale_timestamp" | "mismatch"; age: number | null };
+
+/** Several whsec_ may be stored (one per Fintex connection, or old + new during a rotation), separated by spaces/commas. */
+export function splitSecrets(v: unknown): string[] {
+  return String(v || "").split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
+}
+
+export async function checkFintexSignature(raw: string, headers: Headers, secrets: string[]): Promise<FintexSigCheck> {
   const ts = headers.get("x-fintex-timestamp") || "";
   const sig = (headers.get("x-fintex-signature") || "").replace(/^sha256=/, "");
+  if (!ts || !sig) return { ok: false, reason: "missing_signature", age: null };
   const age = Math.abs(Date.now() / 1000 - Number(ts));
-  if (!ts || !Number.isFinite(age) || age > 300 || !sig) return false;
-  return safeEqual(sig, await hmacHex(secret, `${ts}.${raw}`));
+  if (!Number.isFinite(age) || age > 300) return { ok: false, reason: "stale_timestamp", age: Number.isFinite(age) ? Math.round(age) : null };
+  for (const secret of secrets) if (safeEqual(sig, await hmacHex(secret, `${ts}.${raw}`))) return { ok: true, reason: "ok", age: Math.round(age) };
+  return { ok: false, reason: "mismatch", age: Math.round(age) };
+}
+
+export async function verifyFintexSignature(raw: string, headers: Headers, secret: string): Promise<boolean> {
+  return (await checkFintexSignature(raw, headers, splitSecrets(secret))).ok;
 }
 
 export function fintexPayStatus(kind: "deposit" | "withdrawal", s: unknown): TxStatus {

@@ -34,7 +34,7 @@ export const PLATFORMS: PlatformDef[] = [
     baseUrl: { label: { fr: 'Adresse de la plateforme Fintex', en: 'Fintex platform address' }, placeholder: 'https://fintexcapital.vip' },
     fields: [
       { key: 'api_key', label: { fr: 'Clé API Fintex (fxc_…)', en: 'Fintex API key (fxc_…)' }, secret: true, help: { fr: 'Fintex > CRM connectors > Create key. Rôle Manager conseillé (lecture des dépôts/retraits).', en: 'Fintex > CRM connectors > Create key. Manager role recommended (reads deposits/withdrawals).' } },
-      { key: 'signing_secret', label: { fr: 'Secret de signature webhook (whsec_…)', en: 'Webhook signing secret (whsec_…)' }, secret: true, help: { fr: 'Fintex > CRM connectors > « Signing secret ». Atlas vérifie X-Fintex-Signature avec.', en: 'Fintex > CRM connectors > “Signing secret”. Atlas checks X-Fintex-Signature with it.' } },
+      { key: 'signing_secret', label: { fr: 'Secret de signature webhook (whsec_…)', en: 'Webhook signing secret (whsec_…)' }, secret: true, help: { fr: 'Fintex > CRM connectors > « Signing secret ». Plusieurs connexions Fintex ? Collez leurs secrets séparés par un espace. Le nouveau remplace l’ancien.', en: 'Fintex > CRM connectors > “Signing secret”. Several Fintex connections? Paste their secrets separated by a space. The new value replaces the old one.' } },
     ],
   },
   {

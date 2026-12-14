@@ -55,3 +55,6 @@ verify_jwt = false
 # Meta calls the WhatsApp webhook directly (signature X-Hub-Signature-256 checked in code).
 [functions.whatsapp-webhook]
 verify_jwt = false
+
+[functions.telephony-webhook]
+verify_jwt = false

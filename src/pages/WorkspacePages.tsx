@@ -17,6 +17,8 @@ import { readTable } from '@/lib/pii';
 import { loadPublicConfig, publicKey } from '@/lib/platformConfig';
 import { formatAmount } from '@/lib/i18n-countries';
 import { Logo } from '@/components/Logo';
+import { useDispositions, resetDispositionsCache } from '@/components/CallOutcome';
+import type { Disposition } from '@/lib/dispositionsData';
 import {
   INDUSTRY_PRESETS, ROLE_LABELS, useWorkspaceSettings, useCustomFormFields, canManageTeam, canSupervise,
   type CustomField, type WorkspaceSettings, type Role,
@@ -95,6 +97,57 @@ function BrokerageRulesCard({ canEdit }: { canEdit: boolean }) {
         </label>
       </div>
       {canEdit && <button className="btn-primary btn-sm mt-4" disabled={busy} onClick={save}>{busy && <Loader2 size={14} className="animate-spin" />}{fr ? 'Enregistrer' : 'Save'}</button>}
+      {msg && <p className={`mt-2 text-sm ${msg.ok ? 'text-success-700' : 'text-error-600'}`}>{msg.t}</p>}
+    </section>
+  );
+}
+
+/** Call results the agents pick after each call (migration 071). Empty list = the default one. */
+function DispositionsCard({ canEdit }: { canEdit: boolean }) {
+  const { language } = useAuth();
+  const fr = language === 'fr';
+  const current = useDispositions();
+  const [rows, setRows] = useState<Disposition[] | null>(null);
+  const list = rows ?? current;
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
+  const set = (i: number, patch: Partial<Disposition>) => setRows(list.map((d, j) => (j === i ? { ...d, ...patch } : d)));
+  async function save(next: Disposition[]) {
+    setBusy(true); setMsg(null);
+    const payload = next.map((d) => ({ ...d, key: d.key || d.fr.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') }));
+    const { data, error } = await supabase.rpc('set_call_dispositions', { p_list: payload });
+    setBusy(false);
+    if (error) { setMsg({ ok: false, t: error.message }); return; }
+    resetDispositionsCache();
+    setRows((data as Disposition[]) || null);
+    setMsg({ ok: true, t: fr ? 'Résultats d’appel enregistrés.' : 'Call results saved.' });
+  }
+  return (
+    <section className="card p-5">
+      <h2 className="card-title">{fr ? 'Résultats d’appel' : 'Call results'}</h2>
+      <p className="mt-1 text-sm text-ink-500">{fr ? 'Ce que l’agent choisit après chaque appel. « Rappel » propose une tâche de rappel, « Ne plus appeler » marque la fiche. Un code déjà utilisé reste lisible dans l’historique.' : 'What the agent picks after each call. “Call-back” suggests a call-back task, “Do not call” flags the record. A code already used stays readable in history.'}</p>
+      <div className="mt-4 overflow-x-auto">
+        <table className="w-full min-w-[560px] text-sm">
+          <thead><tr className="text-start text-xs text-ink-500"><th className="pb-2 text-start font-medium">{fr ? 'Libellé (FR)' : 'Label (FR)'}</th><th className="pb-2 text-start font-medium">{fr ? 'Libellé (EN)' : 'Label (EN)'}</th><th className="pb-2 text-start font-medium">{fr ? 'Type' : 'Type'}</th><th className="pb-2 font-medium">{fr ? 'Rappel' : 'Call-back'}</th><th className="pb-2 font-medium">{fr ? 'Ne plus appeler' : 'Do not call'}</th><th className="pb-2" /></tr></thead>
+          <tbody>{list.map((d, i) => (
+            <tr key={`${d.key}-${i}`} className="border-t border-ink-50">
+              <td className="py-1.5 pe-2"><input className="input h-8 text-sm" disabled={!canEdit} value={d.fr} maxLength={60} onChange={(e) => set(i, { fr: e.target.value })} aria-label={fr ? 'Libellé français' : 'French label'} /></td>
+              <td className="py-1.5 pe-2"><input className="input h-8 text-sm" disabled={!canEdit} value={d.en} maxLength={60} onChange={(e) => set(i, { en: e.target.value })} aria-label={fr ? 'Libellé anglais' : 'English label'} /></td>
+              <td className="py-1.5 pe-2"><select className="input h-8 text-sm" disabled={!canEdit} value={d.kind} onChange={(e) => set(i, { kind: e.target.value as Disposition['kind'] })} aria-label="Type"><option value="positive">{fr ? 'Positif' : 'Positive'}</option><option value="neutral">{fr ? 'Neutre' : 'Neutral'}</option><option value="negative">{fr ? 'Négatif' : 'Negative'}</option></select></td>
+              <td className="py-1.5 text-center"><input type="checkbox" disabled={!canEdit} checked={Boolean(d.callback)} onChange={(e) => set(i, { callback: e.target.checked })} aria-label={fr ? 'Proposer un rappel' : 'Suggest a call-back'} /></td>
+              <td className="py-1.5 text-center"><input type="checkbox" disabled={!canEdit} checked={Boolean(d.dnc)} onChange={(e) => set(i, { dnc: e.target.checked })} aria-label={fr ? 'Marquer ne plus appeler' : 'Flag do not call'} /></td>
+              <td className="py-1.5 text-end">{canEdit && <button className="btn-icon h-8 w-8" onClick={() => setRows(list.filter((_, j) => j !== i))} aria-label={fr ? 'Supprimer' : 'Remove'}><Trash2 size={14} /></button>}</td>
+            </tr>
+          ))}</tbody>
+        </table>
+      </div>
+      {canEdit && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button className="btn-secondary btn-sm" disabled={list.length >= 30} onClick={() => setRows([...list, { key: '', fr: '', en: '', kind: 'neutral' }])}><Plus size={14} /> {fr ? 'Ajouter' : 'Add'}</button>
+          <button className="btn-primary btn-sm" disabled={busy || list.some((d) => !d.fr.trim())} onClick={() => save(list)}>{busy && <Loader2 size={14} className="animate-spin" />}{fr ? 'Enregistrer' : 'Save'}</button>
+          <button className="btn-secondary btn-sm" disabled={busy} onClick={() => save([])}>{fr ? 'Revenir à la liste par défaut' : 'Back to the default list'}</button>
+        </div>
+      )}
       {msg && <p className={`mt-2 text-sm ${msg.ok ? 'text-success-700' : 'text-error-600'}`}>{msg.t}</p>}
     </section>
   );
@@ -213,6 +266,7 @@ export function WorkspaceSettingsPage() {
 
       <BusinessTypeCard canEdit={canEdit} />
       {organization?.business_type === 'brokerage' && <BrokerageRulesCard canEdit={canEdit} />}
+      {organization?.business_type === 'brokerage' && <DispositionsCard canEdit={canEdit} />}
 
       <section className="card p-5">
         <h2 className="card-title flex items-center gap-2"><Briefcase size={16} /> {fr ? 'Votre secteur' : 'Your industry'}</h2>
@@ -271,21 +325,26 @@ export function WorkspaceSettingsPage() {
         <p className="mt-1 text-sm text-ink-600">{fr ? 'Apparaissent dans les formulaires, les fiches et l’import de fichiers.' : 'Show up in forms, records and file imports.'}</p>
         <div className="mt-4 space-y-2">
           {fields.map((f, i) => (
-            <div key={i} className="grid gap-2 rounded-lg border border-ink-100 p-3 sm:grid-cols-[1fr_9rem_1fr_auto] sm:items-center">
-              <input className="input" disabled={!canEdit} value={f.label} placeholder={fr ? 'Nom du champ' : 'Field name'}
+            <div key={i} className="grid gap-2 rounded-lg border border-ink-100 p-3 sm:grid-cols-[1fr_10rem_1fr_auto] sm:items-center">
+              <input className="input" disabled={!canEdit} value={f.label} placeholder={fr ? 'Nom du champ' : 'Field name'} aria-label={fr ? 'Nom du champ' : 'Field name'}
                 onChange={(e) => updateField(i, { label: e.target.value, key: f.key || e.target.value.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') })} />
-              <select className="input" disabled={!canEdit} value={f.type} onChange={(e) => updateField(i, { type: e.target.value as CustomField['type'] })}>
-                <option value="text">{fr ? 'Texte' : 'Text'}</option><option value="number">{fr ? 'Nombre' : 'Number'}</option>
-                <option value="date">Date</option><option value="select">{fr ? 'Liste' : 'List'}</option>
+              <select className="input" disabled={!canEdit} value={f.type} aria-label={fr ? 'Type de champ' : 'Field type'} onChange={(e) => updateField(i, { type: e.target.value as CustomField['type'] })}>
+                <option value="text">{fr ? 'Texte' : 'Text'}</option><option value="textarea">{fr ? 'Texte long' : 'Long text'}</option>
+                <option value="number">{fr ? 'Nombre' : 'Number'}</option><option value="currency">{fr ? 'Montant' : 'Amount'}</option>
+                <option value="date">Date</option><option value="checkbox">{fr ? 'Case à cocher' : 'Checkbox'}</option>
+                <option value="select">{fr ? 'Liste (un choix)' : 'List (one choice)'}</option><option value="multiselect">{fr ? 'Liste (plusieurs choix)' : 'List (several choices)'}</option>
+                <option value="url">{fr ? 'Lien (URL)' : 'Link (URL)'}</option><option value="email">E-mail</option><option value="phone">{fr ? 'Téléphone' : 'Phone'}</option>
               </select>
-              {f.type === 'select'
-                ? <input className="input" disabled={!canEdit} value={(f.options || []).join(', ')} placeholder={fr ? 'Choix séparés par des virgules' : 'Choices, comma separated'} onChange={(e) => updateField(i, { options: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) })} />
-                : <span className="flex gap-3 text-sm text-ink-600">
-                    {(['contacts', 'leads'] as const).map((tb) => (
-                      <label key={tb} className="inline-flex items-center gap-1.5"><input type="checkbox" disabled={!canEdit} checked={f.applies.includes(tb)}
-                        onChange={() => updateField(i, { applies: f.applies.includes(tb) ? f.applies.filter((x) => x !== tb) : [...f.applies, tb] })} />{tb === 'contacts' ? 'Contacts' : 'Leads'}</label>
-                    ))}
-                  </span>}
+              <div className="space-y-1.5">
+                {(f.type === 'select' || f.type === 'multiselect') && <input className="input" disabled={!canEdit} value={(f.options || []).join(', ')} placeholder={fr ? 'Choix séparés par des virgules' : 'Choices, comma separated'} aria-label={fr ? 'Choix' : 'Choices'} onChange={(e) => updateField(i, { options: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) })} />}
+                {f.type === 'currency' && <input className="input" disabled={!canEdit} value={f.currency || ''} maxLength={3} placeholder={fr ? 'Devise (USD, XAF…)' : 'Currency (USD, XAF…)'} aria-label={fr ? 'Devise' : 'Currency'} onChange={(e) => updateField(i, { currency: e.target.value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 3) })} />}
+                <span className="flex gap-3 text-sm text-ink-600">
+                  {(['contacts', 'leads'] as const).map((tb) => (
+                    <label key={tb} className="inline-flex items-center gap-1.5"><input type="checkbox" disabled={!canEdit} checked={f.applies.includes(tb)}
+                      onChange={() => updateField(i, { applies: f.applies.includes(tb) ? f.applies.filter((x) => x !== tb) : [...f.applies, tb] })} />{tb === 'contacts' ? 'Contacts' : 'Leads'}</label>
+                  ))}
+                </span>
+              </div>
               {canEdit && <button type="button" className="btn-icon hover:text-error-600" onClick={() => set({ custom_fields: fields.filter((_, j) => j !== i) })} aria-label={fr ? 'Supprimer' : 'Remove'}><Trash2 size={15} /></button>}
             </div>
           ))}

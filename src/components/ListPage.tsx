@@ -93,8 +93,10 @@ interface ListPageProps<T extends { id: string }> {
 export interface FormField {
   key: string;
   label: string;
-  type: 'text' | 'email' | 'tel' | 'number' | 'select' | 'textarea' | 'date' | 'country' | 'phone' | 'tags' | 'relation';
+  type: 'text' | 'email' | 'tel' | 'number' | 'select' | 'textarea' | 'date' | 'country' | 'phone' | 'tags' | 'relation' | 'url' | 'checkbox' | 'multiselect';
   required?: boolean;
+  /** Shown after the input (e.g. the currency code of an amount field). */
+  suffix?: string;
   options?: { value: string; label: string }[];
   defaultValue?: string | number;
   /** For type 'phone': the key of a 'country' field in the same form, used to auto-select the dial code. */
@@ -196,7 +198,11 @@ export function ImportModal({ table, fields, onClose, onDone, language, extra }:
       fields.forEach(f => {
         const csvCol = fieldMap[f.key];
         if (csvCol && r[csvCol] !== undefined) {
-          const v = f.type === 'number' ? Number(r[csvCol]) || 0 : String(r[csvCol]);
+          const rawCell = String(r[csvCol] ?? '');
+          const v = f.type === 'number' ? Number(rawCell.replace(/\s/g, '').replace(',', '.')) || 0
+            : f.type === 'checkbox' ? /^(1|true|oui|yes|vrai|x)$/i.test(rawCell.trim())
+            : f.type === 'multiselect' ? rawCell.split(/[,;|]/).map((x) => x.trim()).filter(Boolean)
+            : rawCell;
           if (f.key.startsWith('cf:')) obj.custom_fields = { ...((obj.custom_fields as Record<string, unknown>) || {}), [f.key.slice(3)]: v };
           else if (f.type === 'tags') obj[f.key] = String(v).split(',').map(x => x.trim()).filter(Boolean);
           else obj[f.key] = v;
@@ -566,6 +572,25 @@ export function RecordFormModal({ open, onClose, onSaved, table, title, fields, 
                     value={String(formData[field.key] ?? '')} onChange={e => set(field.key, e.target.value)} />
                 ) : field.type === 'textarea' ? (
                   <textarea id={id} className="input min-h-[96px]" value={String(formData[field.key] ?? '')} onChange={e => set(field.key, e.target.value)} />
+                ) : field.type === 'checkbox' ? (
+                  <label className="flex h-10 items-center gap-2 text-sm text-ink-700"><input id={id} type="checkbox" checked={formData[field.key] === true || formData[field.key] === 'true'} onChange={e => set(field.key, e.target.checked)} />{language === 'fr' ? 'Oui' : 'Yes'}</label>
+                ) : field.type === 'multiselect' ? (() => {
+                  const cur = Array.isArray(formData[field.key]) ? formData[field.key] as string[] : String(formData[field.key] ?? '').split(',').map(x => x.trim()).filter(Boolean);
+                  return (
+                    <div id={id} role="group" aria-label={field.label} className="flex flex-wrap gap-1.5 pt-1">
+                      {(field.options || []).filter(o => o.value).map(o => {
+                        const on = cur.includes(o.value);
+                        return <button key={o.value} type="button" aria-pressed={on} onClick={() => set(field.key, on ? cur.filter(x => x !== o.value) : [...cur, o.value])}
+                          className={`rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset ${on ? 'bg-primary-50 text-primary-700 ring-primary-200' : 'text-ink-600 ring-ink-200 hover:bg-ink-50'}`}>{o.label}</button>;
+                      })}
+                    </div>
+                  );
+                })() : field.suffix ? (
+                  <div className="flex items-center gap-2">
+                    <input id={id} type={field.type} inputMode={field.type === 'number' ? 'decimal' : undefined} step={field.type === 'number' ? 'any' : undefined} className="input flex-1" value={String(formData[field.key] ?? '')}
+                      onChange={e => set(field.key, field.type === 'number' ? (e.target.value === '' ? null : Number(e.target.value)) : e.target.value)} />
+                    <span className="text-sm font-semibold text-ink-500">{field.suffix}</span>
+                  </div>
                 ) : (
                   <input
                     id={id}

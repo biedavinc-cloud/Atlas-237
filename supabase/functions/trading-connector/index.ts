@@ -105,7 +105,9 @@ Deno.serve(async (req) => {
     const caps = Object.fromEntries(Object.entries(ADAPTERS).map(([k, a]) => [k, a.capabilities]));
     const { data: secs } = await db.from("connector_secrets").select("connection_id, secret").eq("org_id", org).eq("kind", "trading");
     const hasSecret = Object.fromEntries((secs || []).map((s: Row) => [s.connection_id, Object.keys((s.secret || {}) as Row).filter((k) => (s.secret as Row)[k])]));
-    return json({ ok: true, connections: conns || [], runs: runs || [], capabilities: caps, secrets_set: hasSecret, can_manage: manage });
+    // Managers see the last 4 characters of each stored whsec_, to compare with Fintex without revealing the secret.
+    const fingerprints = manage ? Object.fromEntries((secs || []).map((s: Row) => [s.connection_id, String(((s.secret || {}) as Row).signing_secret || "").split(/[\s,;]+/).filter(Boolean).map((v) => `${v.slice(0, 6)}…${v.slice(-4)}`)])) : {};
+    return json({ ok: true, connections: conns || [], runs: runs || [], capabilities: caps, secrets_set: hasSecret, signing_fingerprints: fingerprints, can_manage: manage });
   }
 
   if (action === "fintex_action") {
@@ -184,12 +186,17 @@ Deno.serve(async (req) => {
     if (platform === "fintex") {
       // Fintex shows three secrets; only whsec_ (webhook signature) and fxc_ (REST key) belong in Atlas.
       // Put a pasted whsec_ where it belongs and drop whin_ (Fintex's own inbound-command secret).
-      for (const k of ["api_key", "signing_secret"]) {
-        const v = patch[k] as string | undefined;
-        if (!v) continue;
-        if (v.startsWith("whsec_")) { patch.signing_secret = v; if (k === "api_key") delete patch.api_key; }
-        else if (v.startsWith("whin_")) { delete patch[k]; notice = "Le secret whin_ n’est pas utilisé par Atlas (il sert aux commandes signées vers Fintex) : il a été ignoré."; }
-        else if (k === "signing_secret" && v.startsWith("fxc_")) { patch.api_key = v; delete patch.signing_secret; }
+      // Each pasted value may hold several tokens (two Fintex connections, or old + new whsec_ during a rotation).
+      const tokens = [patch.api_key, patch.signing_secret].flatMap((v) => String(v || "").split(/[\s,;]+/)).map((t) => t.trim()).filter(Boolean);
+      if (tokens.length) {
+        delete patch.api_key; delete patch.signing_secret;
+        const whsec = [...new Set(tokens.filter((t) => t.startsWith("whsec_")))];
+        const fxc = tokens.find((t) => t.startsWith("fxc_"));
+        const other = tokens.filter((t) => !t.startsWith("whsec_") && !t.startsWith("fxc_") && !t.startsWith("whin_"));
+        if (whsec.length) patch.signing_secret = whsec.slice(0, 4).join(" ");
+        if (fxc) patch.api_key = fxc;
+        else if (other.length && incoming.api_key) patch.api_key = other[0]; // let the test say what is wrong with it
+        if (tokens.some((t) => t.startsWith("whin_"))) notice = "Le secret whin_ n’est pas utilisé par Atlas (il sert aux commandes signées vers Fintex) : il a été ignoré.";
       }
     }
     if (Object.keys(patch).length) {

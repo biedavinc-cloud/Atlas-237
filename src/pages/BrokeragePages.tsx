@@ -15,6 +15,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { DataGrid, type GridColumn, type GridPreset } from '@/components/DataGrid';
 import { QuickCallButton } from '@/components/QuickCallButton';
 import { DialButton } from '@/components/DialButton';
+import { LogCallButton, DispositionBadge, CallOutcomeModal } from '@/components/CallOutcome';
 import { QuickEmailButton } from '@/components/QuickEmailButton';
 import { QuickMessageButton } from '@/components/QuickMessageButton';
 import { CustomerLiveCard } from '@/components/CustomerLiveCard';
@@ -460,6 +461,7 @@ export function TraderProfilePage() {
           </div>
           <div className="flex flex-wrap items-center gap-1">
             <DialButton contactId={id} hasPhone={Boolean(c.phone)} />
+            <LogCallButton contactId={id} />
             <QuickEmailButton to={c.email as string} name={name} target={{ fk: 'contact_id', id }} />
             <QuickCallButton phone={c.phone as string} name={name} record={{ table: 'contacts', id }} />
             <QuickMessageButton phone={c.phone as string} name={name} record={{ table: 'contacts', id }} />
@@ -853,6 +855,7 @@ function ActivityList({ contactId, types, empty, action }: { contactId: string; 
   const { language } = useAuth();
   const fr = language === 'fr';
   const [rows, setRows] = useState<Row[]>([]);
+  const [outcome, setOutcome] = useState<string | null>(null);
   const load = useCallback(() => {
     supabase.from('activities').select('id,type,title,description,metadata,created_at,completed_at,status').eq('contact_id', contactId).in('type', types).order('created_at', { ascending: false }).limit(200).then(({ data }) => setRows((data || []) as Row[]));
   }, [contactId, types]);
@@ -866,7 +869,12 @@ function ActivityList({ contactId, types, empty, action }: { contactId: string; 
           const rec = String(meta.recording_url || '');
           return (
             <li key={String(a.id)} className="px-5 py-3">
-              <p className="text-sm font-semibold text-ink-800">{String(a.title || '')}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-sm font-semibold text-ink-800">{String(a.title || '')}</p>
+                {a.type === 'call' && (meta.disposition
+                  ? <DispositionBadge value={meta.disposition} fr={fr} />
+                  : <button className="text-xs font-semibold text-primary-700 hover:underline" onClick={() => setOutcome(String(a.id))}>{fr ? 'Noter le résultat' : 'Record result'}</button>)}
+              </div>
               {a.description && a.description !== a.title && !String(a.description).startsWith('http') ? <p className="mt-0.5 whitespace-pre-wrap text-sm text-ink-600">{String(a.description)}</p> : null}
               {rec && /^https:\/\//.test(rec) && <audio controls preload="none" src={rec} className="mt-2 h-9 w-full max-w-md" aria-label={fr ? 'Enregistrement' : 'Recording'} />}
               <p className="mt-0.5 text-xs text-ink-400">{new Date(String(a.created_at)).toLocaleString(language, { dateStyle: 'medium', timeStyle: 'short' })}{meta.duration ? ` · ${Math.round(Number(meta.duration))} s` : ''}{meta.direction ? ` · ${String(meta.direction)}` : ''}</p>
@@ -874,6 +882,7 @@ function ActivityList({ contactId, types, empty, action }: { contactId: string; 
           );
         })}</ul>
       )}
+      {outcome && <CallOutcomeModal activityId={outcome} onClose={() => setOutcome(null)} onSaved={load} />}
     </section>
   );
 }

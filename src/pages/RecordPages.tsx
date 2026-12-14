@@ -15,6 +15,7 @@ import { RecordFormModal, type FormField } from '@/components/ListPage';
 import { QuickMessageButton } from '@/components/QuickMessageButton';
 import { QuickEmailButton } from '@/components/QuickEmailButton';
 import { DialButton } from '@/components/DialButton';
+import { LogCallButton, DispositionBadge } from '@/components/CallOutcome';
 import { QuickCallButton } from '@/components/QuickCallButton';
 import { useCustomFormFields } from '@/lib/workspace';
 import { CustomerLiveCard } from '@/components/CustomerLiveCard';
@@ -73,11 +74,22 @@ function Shell({ back, backLabel, icon, title, subtitle, badges, actions, childr
   );
 }
 
-function CustomFieldsCard({ fields, values }: { fields: { key: string; label: string }[]; values: Record<string, unknown> | null }) {
+function CustomFieldsCard({ fields, values }: { fields: { key: string; label: string; type?: string; suffix?: string }[]; values: Record<string, unknown> | null }) {
   const { language } = useAuth();
+  const fr = language === 'fr';
   if (!fields.length) return null;
-  return <FieldsCard title={language === 'fr' ? 'Champs de votre secteur' : 'Your industry fields'}
-    items={fields.map(f => ({ label: f.label, value: values?.[f.key.slice(3)] != null && values?.[f.key.slice(3)] !== '' ? String(values?.[f.key.slice(3)]) : '—' }))} />;
+  const show = (f: { key: string; type?: string; suffix?: string }): ReactNode => {
+    const v = values?.[f.key.slice(3)];
+    if (v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length)) return '—';
+    if (f.type === 'checkbox') return v === true || v === 'true' ? (fr ? 'Oui' : 'Yes') : (fr ? 'Non' : 'No');
+    if (Array.isArray(v)) return v.join(', ');
+    if (f.type === 'number' && f.suffix) return `${Number(v).toLocaleString(fr ? 'fr-FR' : 'en-GB', { maximumFractionDigits: 2 })} ${f.suffix}`;
+    if (f.type === 'date') { const d = new Date(String(v)); return Number.isNaN(d.getTime()) ? String(v) : d.toLocaleDateString(fr ? 'fr-FR' : 'en-GB'); }
+    if (f.type === 'url' && /^https?:\/\//i.test(String(v))) return <a href={String(v)} target="_blank" rel="noreferrer noopener" className="break-all text-primary-700 hover:underline">{String(v).replace(/^https?:\/\//, '')}</a>;
+    if (f.type === 'email') return <a href={`mailto:${String(v)}`} className="break-all text-primary-700 hover:underline">{String(v)}</a>;
+    return String(v);
+  };
+  return <FieldsCard title={fr ? 'Champs de votre secteur' : 'Your industry fields'} items={fields.map(f => ({ label: f.label, value: show(f) }))} />;
 }
 
 /** Trading account summary kept up to date by the trading feed (events-ingest). */
@@ -238,7 +250,7 @@ export function Timeline({ fk, id }: { fk: 'contact_id' | 'company_id' | 'deal_i
                 <span className={`relative z-[1] flex h-8 w-8 flex-none items-center justify-center rounded-full ring-4 ring-white ${a.performed_by === 'ai' ? 'bg-navy-900 text-white' : pending ? 'bg-warning-50 text-warning-700' : 'bg-ink-100 text-ink-600'}`}><Icon size={14} /></span>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-start justify-between gap-2">
-                    <p className="text-sm font-semibold text-ink-800">{String(a.title || '')}</p>
+                    <p className="text-sm font-semibold text-ink-800">{String(a.title || '')} {a.type === 'call' && (a.metadata as Record<string, unknown> | null)?.disposition ? <DispositionBadge value={(a.metadata as Record<string, unknown>).disposition} fr={fr} /> : null}</p>
                     {pending && <button onClick={() => complete(a)} className="btn-icon h-6 w-6 hover:bg-success-50 hover:text-success-600" title={fr ? 'Marquer fait' : 'Mark done'} aria-label={fr ? 'Marquer fait' : 'Mark done'}><Check size={13} /></button>}
                   </div>
                   {a.description && a.description !== a.title ? <p className="mt-0.5 whitespace-pre-wrap text-sm text-ink-600">{String(a.description)}</p> : null}
@@ -376,6 +388,7 @@ export function ContactDetailPage() {
       actions={<>
         <QuickEmailButton to={row.email as string} name={name} target={{ fk: 'contact_id', id: row.id }} />
         <DialButton contactId={row.id as string} hasPhone={Boolean(row.phone)} />
+        <LogCallButton contactId={row.id as string} />
         <QuickCallButton phone={row.phone as string} name={name} record={{ table: 'contacts', id: row.id }} />
         <QuickMessageButton phone={row.phone as string} name={name} record={{ table: 'contacts', id: row.id }} />
         <button onClick={() => setEditing(true)} className="btn-secondary btn-sm"><Edit2 size={14} /> {t('common.edit', language)}</button>
@@ -635,6 +648,7 @@ export function LeadDetailPage() {
           : <button onClick={() => setConverting(true)} className="btn-primary btn-sm"><Shuffle size={14} /> {fr ? 'Convertir' : 'Convert'}</button>}
         <QuickEmailButton to={row.email as string} name={name} target={{ fk: 'lead_id', id: row.id }} />
         <DialButton leadId={row.id as string} hasPhone={Boolean(row.phone)} />
+        <LogCallButton leadId={row.id as string} />
         <QuickCallButton phone={row.phone as string} name={name} record={{ table: 'leads', id: row.id }} />
         <QuickMessageButton phone={row.phone as string} name={name} record={{ table: 'leads', id: row.id }} />
         <button onClick={() => setEditing(true)} className="btn-secondary btn-sm"><Edit2 size={14} /> {t('common.edit', language)}</button>
