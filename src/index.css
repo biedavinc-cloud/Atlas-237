@@ -700,3 +700,8 @@
   .lp2-phone { transform: rotate(calc(var(--i) * 13deg)) translateY(calc(var(--i) * var(--i) * 4px)); }
   .lp2-country { transform: rotate(var(--r)); }
 }
+
+/* Horizontal scroll areas contain their absolutely positioned children (e.g. the sr-only
+   label of a table's actions column). Without it the label is placed against the page and
+   makes the whole page scroll sideways on phones. */
+.overflow-x-auto:not(.absolute):not(.fixed):not(.sticky) { position: relative; }

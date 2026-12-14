@@ -12,6 +12,7 @@ import { PageHeader } from '@/components/ui';
 import { EmptyState } from '@/components/EmptyState';
 import { Loading } from '@/components/Loading';
 import { Modal } from '@/components/Modal';
+import { BulkAssignBar, useCanBulkAssign, type AssignTable } from '@/components/BulkAssignBar';
 import { COUNTRIES } from '@/lib/i18n-countries';
 import { WEBHOOK_EVENTS, triggerWebhooks, type WebhookEvent } from '@/lib/webhooks';
 
@@ -88,6 +89,8 @@ interface ListPageProps<T extends { id: string }> {
   searchColumns?: string[];
   /** Extra controls rendered in the header next to "Add" (e.g. a view switch). */
   headerExtra?: React.ReactNode;
+  /** Adds row checkboxes and the bulk "assign / share out" bar (managers, Pro+). */
+  bulkAssign?: AssignTable;
 }
 
 export interface FormField {
@@ -626,8 +629,10 @@ function csvCell(v: unknown): unknown {
 
 export function ListPage<T extends { id: string }>({
   table, title, subtitle, columns, formFields, emptyIcon, emptyTitle, emptyDescription, select, relations, orderBy,
-  importable, maxRows, maxRowsMessage, rowActions, rowLink, searchColumns, headerExtra,
+  importable, maxRows, maxRowsMessage, rowActions, rowLink, searchColumns, headerExtra, bulkAssign,
 }: ListPageProps<T>) {
+  const canBulk = useCanBulkAssign(bulkAssign || 'leads') && Boolean(bulkAssign);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const { language } = useAuth();
   const navigate = useNavigate();
   const [rows, setRows] = useState<T[]>([]);
@@ -680,6 +685,15 @@ export function ListPage<T extends { id: string }>({
   }, [table, select, relations, page, sort, applyFilters]);
 
   useEffect(() => { load(); }, [load]);
+
+  // "Select every matching record" (all pages, current search/filter), capped like the SQL side.
+  const [selectingAll, setSelectingAll] = useState(false);
+  async function selectAllMatching() {
+    setSelectingAll(true);
+    const { data } = await applyFilters(supabase.from(readTable(table)).select('id')).order(sort.key, { ascending: sort.asc }).limit(5000);
+    setSelected(new Set(((data || []) as { id: string }[]).map(r => r.id)));
+    setSelectingAll(false);
+  }
 
   // Quick-create deep link (/app/contacts?new=1&company_id=…): opens the
   // form once, prefilled with any params that match a form field, then
@@ -824,6 +838,13 @@ export function ListPage<T extends { id: string }>({
             <table className="w-full">
               <thead>
                 <tr className="border-b border-ink-200/70 bg-ink-50/70">
+                  {canBulk && (
+                    <th scope="col" className="w-10 ps-4">
+                      <input type="checkbox" aria-label={fr ? 'Tout sélectionner sur cette page' : 'Select all on this page'}
+                        checked={rows.length > 0 && rows.every(r => selected.has(r.id))}
+                        onChange={e => setSelected(prev => { const n = new Set(prev); rows.forEach(r => { if (e.target.checked) n.add(r.id); else n.delete(r.id); }); return n; })} />
+                    </th>
+                  )}
                   {columns.map(col => {
                     const canSort = sortable.has(col.key);
                     const active = sort.key === col.key;
@@ -851,6 +872,12 @@ export function ListPage<T extends { id: string }>({
                       navigate(rowLink(row));
                     } : undefined}
                   >
+                    {canBulk && (
+                      <td className="w-10 ps-4">
+                        <input type="checkbox" aria-label={fr ? 'Sélectionner' : 'Select'} checked={selected.has(row.id)}
+                          onChange={() => setSelected(prev => { const n = new Set(prev); if (n.has(row.id)) n.delete(row.id); else n.add(row.id); return n; })} />
+                      </td>
+                    )}
                     {columns.map((col, ci) => (
                       <td key={col.key} className={`px-4 py-3 text-sm text-ink-700 ${col.className || ''}`}>
                         {ci === 0 && rowLink ? (
@@ -876,6 +903,14 @@ export function ListPage<T extends { id: string }>({
               </tbody>
             </table>
           </div>
+          {canBulk && selected.size > 0 && total > rows.length && selected.size < Math.min(total, 5000) && rows.every(r => selected.has(r.id)) && (
+            <div className="border-t border-ink-100 bg-primary-50/50 px-4 py-2 text-center text-sm text-ink-700">
+              {fr ? `${selected.size} fiche(s) de cette page sélectionnée(s).` : `${selected.size} record(s) on this page selected.`}{' '}
+              <button className="font-semibold text-primary-700 hover:underline" disabled={selectingAll} onClick={selectAllMatching}>
+                {selectingAll ? <Loader2 size={13} className="inline animate-spin" /> : null} {fr ? `Sélectionner les ${Math.min(total, 5000)} résultats` : `Select all ${Math.min(total, 5000)} results`}
+              </button>
+            </div>
+          )}
           {pages > 1 && (
             <div className="flex items-center justify-between gap-3 border-t border-ink-100 px-4 py-2.5 text-sm text-ink-600">
               <span className="tabular">{page * PAGE_SIZE + 1}–{Math.min(total, (page + 1) * PAGE_SIZE)} / {total}</span>
@@ -887,6 +922,10 @@ export function ListPage<T extends { id: string }>({
             </div>
           )}
         </div>
+      )}
+
+      {canBulk && bulkAssign && (
+        <BulkAssignBar table={bulkAssign} ids={Array.from(selected)} onClear={() => setSelected(new Set())} onDone={() => load()} />
       )}
 
       <RecordFormModal

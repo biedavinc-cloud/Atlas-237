@@ -16,6 +16,7 @@ import { DataGrid, type GridColumn, type GridPreset } from '@/components/DataGri
 import { QuickCallButton } from '@/components/QuickCallButton';
 import { DialButton } from '@/components/DialButton';
 import { LogCallButton, DispositionBadge, CallOutcomeModal } from '@/components/CallOutcome';
+import { BulkAssignBar, useCanBulkAssign } from '@/components/BulkAssignBar';
 import { QuickEmailButton } from '@/components/QuickEmailButton';
 import { QuickMessageButton } from '@/components/QuickMessageButton';
 import { CustomerLiveCard } from '@/components/CustomerLiveCard';
@@ -279,6 +280,8 @@ export function TradersPage() {
   const [adding, setAdding] = useState(false);
   const pName = useCallback((id: string | null) => personName(people.find((p) => p.id === id)), [people]);
   const canExport = ['owner', 'admin', 'manager', 'qc', 'finance'].includes(profile?.role || '');
+  const canAssign = useCanBulkAssign('traders_sales');
+  const [picked, setPicked] = useState<Set<string>>(new Set());
 
   const columns = useMemo<GridColumn<Trader>[]>(() => [
     { key: 'name', label: fr ? 'Trader' : 'Trader', value: (r) => r.name, width: 200, render: (r) => <span className="font-semibold text-ink-900">{r.name}</span> },
@@ -332,8 +335,10 @@ export function TradersPage() {
           subtitle={fr ? 'Chaque trader est un contact avec ses comptes, ses dépôts et ses retraits synchronisés depuis vos plateformes. Les segments sont informatifs : à vous de décider de l’action, sans pression sur le client.' : 'Each trader is a contact with accounts, deposits and withdrawals synced from your platforms. Segments are informative: you decide the action, with no pressure on the client.'}
           actions={<button className="btn-primary btn-sm" onClick={() => setAdding(true)}><Plus size={14} /> {fr ? 'Ajouter des traders' : 'Add traders'}</button>} />
         <DataGrid tableKey="traders" columns={columns} rows={traders} loading={loading} presets={presets} exportName="traders" canExport={canExport}
+          selection={canAssign ? { selected: picked, onChange: setPicked } : undefined}
           onRowClick={(r) => navigate(`/app/traders/${r.id}`)}
           empty={fr ? 'Aucun trader pour l’instant. Connectez une plateforme (les comptes arrivent seuls) ou ajoutez des contacts existants.' : 'No traders yet. Connect a platform (accounts come in on their own) or add existing contacts.'} />
+        {canAssign && <BulkAssignBar table="traders_sales" tableChoice ids={Array.from(picked)} onClear={() => setPicked(new Set())} onDone={() => reload()} />}
         <AddTradersModal open={adding} onClose={() => setAdding(false)} existing={new Set(traders.map((t) => t.id))} onDone={() => { setAdding(false); reload(); }} />
       </div>
     </BrokerageGate>

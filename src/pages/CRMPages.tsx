@@ -23,6 +23,7 @@ export function ContactsPage() {
   return (
     <ListPage<Contact & WithCompany>
       table="contacts"
+      bulkAssign="contacts"
       title={t('nav.contacts', language)}
       columns={[
         { key: 'first_name', label: t('common.name', language), render: (r) => <span className="font-medium text-ink-800">{r.first_name} {r.last_name}</span> },
@@ -83,6 +84,7 @@ export function LeadsPage() {
     <>
       <ListPage<Lead>
         table="leads"
+        bulkAssign="leads"
         title={t('nav.leads', language)}
         columns={[
           { key: 'first_name', label: t('common.name', language), render: (r) => <span className="font-medium text-ink-800">{r.first_name} {r.last_name}</span> },
@@ -141,6 +143,7 @@ export function DealsPage() {
   return (
     <ListPage<DealRow>
       table="deals"
+      bulkAssign="deals"
       title={t('nav.deals', language)}
       headerExtra={<DealsViewSwitch active="list" />}
       columns={[

@@ -36,10 +36,12 @@ export interface GridPreset { id: string; label: string; test: (row: unknown) =>
 const norm = (s: unknown) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 export function DataGrid<T extends { id?: string }>({
-  tableKey, columns, rows, loading, onRowClick, exportName, canExport = true, presets = [], toolbar, empty, rowKey,
+  tableKey, columns, rows, loading, onRowClick, exportName, canExport = true, presets = [], toolbar, empty, rowKey, selection,
 }: {
   tableKey: string; columns: GridColumn<T>[]; rows: T[]; loading?: boolean; onRowClick?: (row: T) => void; exportName: string;
   canExport?: boolean; presets?: GridPreset[]; toolbar?: ReactNode; empty?: ReactNode; rowKey?: (row: T) => string;
+  /** Row checkboxes (bulk actions). Applies to the rows the current filters show. */
+  selection?: { selected: Set<string>; onChange: (next: Set<string>) => void };
 }) {
   const { language, profile } = useAuth();
   const fr = language === 'fr';
@@ -180,7 +182,8 @@ export function DataGrid<T extends { id?: string }>({
 
   const exportRows = () => downloadCsv(`${exportName}-${new Date().toISOString().slice(0, 10)}.csv`, ordered.map((c) => byKey.get(c.key)!.label), filtered.map((r) => ordered.map((c) => byKey.get(c.key)!.value(r) ?? '')));
 
-  const leftOffsets = useMemo(() => { const o: Record<string, number> = {}; let x = 0; for (const c of ordered) if (c.pinned) { o[c.key] = x; x += c.width; } return o; }, [ordered]);
+  const SEL_W = selection ? 40 : 0;
+  const leftOffsets = useMemo(() => { const o: Record<string, number> = {}; let x = SEL_W; for (const c of ordered) if (c.pinned) { o[c.key] = x; x += c.width; } return o; }, [ordered, SEL_W]);
   const scopeLabel = (s: string) => (s === 'personal' ? (fr ? 'Personnelle' : 'Personal') : s === 'team' ? (fr ? 'Équipe' : 'Team') : (fr ? 'Organisation' : 'Organization'));
 
   return (
@@ -213,9 +216,19 @@ export function DataGrid<T extends { id?: string }>({
       )}
       {msg && <p className="border-b border-error-100 bg-error-50 px-4 py-2 text-sm text-error-700">{msg}</p>}
       <div className="overflow-x-auto">
-        <table className="w-full border-separate border-spacing-0 text-sm" style={{ minWidth: ordered.reduce((n, c) => n + c.width, 0) }}>
+        <table className="w-full border-separate border-spacing-0 text-sm" style={{ minWidth: ordered.reduce((n, c) => n + c.width, SEL_W) }}>
           <thead>
             <tr>
+              {selection && (() => {
+                const keyOf = (r: T, i: number) => (rowKey ? rowKey(r) : String(r.id ?? i));
+                const all = filtered.length > 0 && filtered.every((r, i) => selection.selected.has(keyOf(r, i)));
+                return (
+                  <th className="th border-b border-ink-100 bg-ink-50/95" style={{ width: SEL_W, position: 'sticky', insetInlineStart: 0, zIndex: 3 }}>
+                    <input type="checkbox" aria-label={fr ? 'Tout sélectionner (lignes filtrées)' : 'Select all (filtered rows)'} checked={all}
+                      onChange={(e) => { const n = new Set(selection.selected); filtered.forEach((r, i) => { if (e.target.checked) n.add(keyOf(r, i)); else n.delete(keyOf(r, i)); }); selection.onChange(n); }} />
+                  </th>
+                );
+              })()}
               {ordered.map((c) => {
                 const col = byKey.get(c.key)!;
                 const sorted = cfg.sort?.key === c.key ? cfg.sort.dir : null;
@@ -235,6 +248,7 @@ export function DataGrid<T extends { id?: string }>({
             </tr>
             {showFilters && (
               <tr>
+                {selection && <th className="border-b border-ink-100 bg-white" style={{ position: 'sticky', insetInlineStart: 0, zIndex: 2 }} />}
                 {ordered.map((c) => (
                   <th key={c.key} className="border-b border-ink-100 bg-white p-1" style={c.pinned ? { position: 'sticky', insetInlineStart: leftOffsets[c.key], zIndex: 2 } : undefined}>
                     <input className="input h-8 text-xs" value={cfg.filters[c.key] || ''} aria-label={`${fr ? 'Filtrer' : 'Filter'} ${byKey.get(c.key)!.label}`}
@@ -246,10 +260,19 @@ export function DataGrid<T extends { id?: string }>({
             )}
           </thead>
           <tbody>
-            {loading && <tr><td colSpan={ordered.length} className="p-8 text-center text-ink-400"><Loader2 size={18} className="mx-auto animate-spin" /></td></tr>}
-            {!loading && filtered.length === 0 && <tr><td colSpan={ordered.length} className="p-8 text-center text-sm text-ink-500">{empty || (fr ? 'Aucune ligne ne correspond.' : 'No rows match.')}</td></tr>}
+            {loading && <tr><td colSpan={ordered.length + (selection ? 1 : 0)} className="p-8 text-center text-ink-400"><Loader2 size={18} className="mx-auto animate-spin" /></td></tr>}
+            {!loading && filtered.length === 0 && <tr><td colSpan={ordered.length + (selection ? 1 : 0)} className="p-8 text-center text-sm text-ink-500">{empty || (fr ? 'Aucune ligne ne correspond.' : 'No rows match.')}</td></tr>}
             {!loading && filtered.slice(0, 1000).map((r, i) => (
-              <tr key={rowKey ? rowKey(r) : r.id || i} onClick={onRowClick ? () => onRowClick(r) : undefined} className={`${onRowClick ? 'cursor-pointer' : ''} hover:bg-primary-50/40`}>
+              <tr key={rowKey ? rowKey(r) : r.id || i} onClick={onRowClick ? (e) => { if ((e.target as HTMLElement).closest('input, button, a')) return; onRowClick(r); } : undefined} className={`${onRowClick ? 'cursor-pointer' : ''} hover:bg-primary-50/40`}>
+                {selection && (() => {
+                  const k = rowKey ? rowKey(r) : String(r.id ?? i);
+                  return (
+                    <td className="border-b border-ink-50 bg-white px-3" style={{ width: SEL_W, position: 'sticky', insetInlineStart: 0, zIndex: 1 }}>
+                      <input type="checkbox" aria-label={fr ? 'Sélectionner' : 'Select'} checked={selection.selected.has(k)}
+                        onChange={() => { const n = new Set(selection.selected); if (n.has(k)) n.delete(k); else n.add(k); selection.onChange(n); }} />
+                    </td>
+                  );
+                })()}
                 {ordered.map((c) => {
                   const col = byKey.get(c.key)!;
                   return (

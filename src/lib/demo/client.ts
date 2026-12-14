@@ -309,6 +309,24 @@ function rpc(name: string, args?: Record<string, unknown>): Promise<{ data: unkn
     return Promise.resolve({ data: type, error: null });
   }
   if (name === 'seed_brokerage_roles') return Promise.resolve({ data: 0, error: null });
+  if (name === 'assign_records' || name === 'distribute_records') {
+    // Same effect as the SQL functions on the in-memory tables.
+    const t = String(args?.p_table || '');
+    const ids = (args?.p_ids as string[]) || [];
+    const users = name === 'assign_records' ? [args?.p_user as string | null] : ((args?.p_users as string[]) || []);
+    const spec: Record<string, [string, string, string]> = {
+      leads: ['leads', 'id', 'assigned_to'], contacts: ['contacts', 'id', 'owner_id'], deals: ['deals', 'id', 'owner_id'],
+      traders_sales: ['trader_profiles', 'contact_id', 'sales_agent_id'], traders_retention: ['trader_profiles', 'contact_id', 'retention_agent_id'],
+    };
+    const sp = spec[t];
+    let n = 0;
+    if (sp && users.length) ids.forEach((id, i) => {
+      const row = (tableRows(sp[0]) as Record<string, unknown>[]).find((r) => r[sp[1]] === id);
+      if (row) { row[sp[2]] = users[i % users.length] ?? null; n++; }
+    });
+    persist();
+    return Promise.resolve({ data: n, error: null });
+  }
   if (name === 'org_call_dispositions' || name === 'set_call_dispositions') {
     const org = tableRows('organizations')[0] as Record<string, unknown> | undefined;
     if (name === 'set_call_dispositions' && org) {
