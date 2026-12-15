@@ -50,7 +50,10 @@ Deno.serve(async (req) => {
     ],
   })], { type: "application/json" }));
   form.append("worker.js", new Blob([WORKER_JS], { type: "application/javascript+module" }), "worker.js");
-  const up = await cf(t, `/accounts/${k.CLOUDFLARE_ACCOUNT_ID}/workers/scripts/${INBOUND_WORKER}`, { method: "PUT", body: form });
+  const workerPath = `/accounts/${k.CLOUDFLARE_ACCOUNT_ID}/workers/scripts/${INBOUND_WORKER}`;
+  let up = await cf(t, workerPath, { method: "PUT", body: form });
+  // Either token may carry "Workers Scripts: Edit" — try the e-mail token too.
+  if (!up.success && emailToken(k) !== t) up = await cf(emailToken(k), workerPath, { method: "PUT", body: form });
   steps.push({ step: "worker", ok: Boolean(up.success), msg: up.success ? `${INBOUND_WORKER} deployed` : `${cfError(up)} (token needs Workers Scripts: Edit)` });
 
   // 2. Email Routing on the subdomain. Preferred: the Email Routing DNS endpoint (needs "Zone Settings:
