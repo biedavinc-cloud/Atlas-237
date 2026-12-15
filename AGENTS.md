@@ -1638,5 +1638,13 @@ or inline `lang === 'fr' ? '...' : '...'` ternaries. Key files verified:
   records through the DNS API, refusing anything but a strict subdomain of the apex.
   Verified with a real Resend mail to fintex@in.liafrik.com → conversation, message,
   activity and notification (test rows deleted).
+- **No platform name in anything a client receives**: inbox e-mail replies go out from the
+  workspace's own sender (its Resend app or white-label domain) with reply-to =
+  `messaging_channels.config.public_address` (the workspace's own address, set on the
+  channels page via `telephony-connector` `email_channel_save`; the inbound domain is
+  refused). The workspace forwards that address to its `<slug>@in.liafrik.com` inbound
+  address, which is technical and never put in an outgoing e-mail. The public review
+  page shows only the workspace name/logo. Keep it that way for any new client-facing
+  output.
 - **Trading sync**: `sync_due` also retries API connections in `error` every 30 min
   (one broker timeout used to stop the sync for good); Fintex GETs retry once.
