@@ -67,8 +67,12 @@ Deno.serve(async (req) => {
     const { data: cronSecret } = await db.rpc("get_cron_secret");
     if (!cronSecret || !safeEqual(String(cronSecret), bearer)) return json({ ok: false, msg: "Forbidden" }, 403);
     const cutoff = new Date(Date.now() - 10 * 60_000).toISOString();
-    const { data: due } = await db.from("trading_connections").select("*").eq("status", "connected").eq("mode", "api").eq("sync_enabled", true)
-      .or(`last_sync_at.is.null,last_sync_at.lt.${cutoff}`).order("last_sync_at", { ascending: true, nullsFirst: true }).limit(5);
+    // A connection in error is retried too (every 30 min): a single timeout of the broker's
+    // server must not stop the sync for good. A good run puts it back to "connected".
+    const retryCutoff = Date.now() - 30 * 60_000;
+    const { data: candidates } = await db.from("trading_connections").select("*").in("status", ["connected", "error"]).eq("mode", "api").eq("sync_enabled", true)
+      .or(`last_sync_at.is.null,last_sync_at.lt.${cutoff}`).order("last_sync_at", { ascending: true, nullsFirst: true }).limit(20);
+    const due = (candidates || []).filter((c) => c.status === "connected" || !c.last_sync_at || Date.parse(String(c.last_sync_at)) < retryCutoff).slice(0, 5);
     const results: Row[] = [];
     for (const c of due || []) {
       const { data: allowed } = await db.rpc("org_plan_has_feature", { target_org_id: c.org_id, feature: "brokerage" });

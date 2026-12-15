@@ -27,9 +27,21 @@ export function fintexBase(url: string | null | undefined) {
   return s;
 }
 
-export async function fintexFetch(base: string, apiKey: string, method: "GET" | "POST" | "PATCH", path: string, body?: unknown, agent?: string | null, idem?: string) {
+export async function fintexFetch(base: string, apiKey: string, method: "GET" | "POST" | "PATCH", path: string, body?: unknown, agent?: string | null, idem?: string): Promise<{ status: number; json: Row; text: string }> {
+  // A read that times out or hits a network blip is retried once (GET only: writes carry an
+  // Idempotency-Key but are never replayed blindly here).
+  try {
+    return await fintexFetchOnce(base, apiKey, method, path, body, agent, idem);
+  } catch (e) {
+    if (method !== "GET") throw e;
+    await new Promise((r) => setTimeout(r, 1500));
+    return await fintexFetchOnce(base, apiKey, method, path, body, agent, idem);
+  }
+}
+
+async function fintexFetchOnce(base: string, apiKey: string, method: "GET" | "POST" | "PATCH", path: string, body?: unknown, agent?: string | null, idem?: string) {
   const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), 20_000);
+  const t = setTimeout(() => ctl.abort(), 25_000);
   try {
     const r = await fetch(`${fintexBase(base)}/api/crm/v1${path}`, {
       method, signal: ctl.signal,
