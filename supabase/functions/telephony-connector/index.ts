@@ -282,16 +282,14 @@ Deno.serve(async (req) => {
         return json({ ok: r.ok, msg: r.ok ? "Envoyé." : `Telegram a refusé : ${r.msg}` });
       }
       if (conv.channel === "email") {
-        // Through integration-action (the org's Resend app, or its white-label domain), as the caller.
-        // Reply-to = the workspace's OWN public address (which it forwards to the inbound address), never
-        // the platform's inbound address: no platform domain may appear in an e-mail a client receives.
-        const { data: ch } = await db.from("messaging_channels").select("config").eq("id", String(conv.channel_id)).eq("org_id", org).maybeSingle();
-        const replyTo = String(((ch?.config || {}) as Row).public_address || "");
+        // Through integration-action, as the caller: the chosen workspace sender (email_senders, 078) is
+        // the From and the reply-to; without one, the workspace's default sender. Never a platform address.
+        const senderId = body.sender_id ? String(body.sender_id) : "";
         const subj = String(body.subject || "").trim() || (conv.subject ? (/^re:/i.test(String(conv.subject)) ? String(conv.subject) : `Re: ${conv.subject}`) : "Message");
         let r: { ok: boolean; msg: string };
         try {
           const res = await fetch(`${url}/functions/v1/integration-action`, { method: "POST", headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
-            body: JSON.stringify({ action: "send_email", params: { to: conv.wa_id, subject: subj.slice(0, 300), message: text, ...(replyTo ? { reply_to: replyTo } : {}) } }) });
+            body: JSON.stringify({ action: "send_email", params: { to: conv.wa_id, subject: subj.slice(0, 300), message: text, ...(senderId ? { sender_id: senderId } : {}) } }) });
           const j = await res.json().catch(() => ({})) as Row;
           r = { ok: Boolean(j.ok), msg: String(j.msg || `HTTP ${res.status}`) };
         } catch (e) { r = { ok: false, msg: (e as Error).message }; }
@@ -505,25 +503,41 @@ Deno.serve(async (req) => {
   }
 
   /* ── WhatsApp Cloud API numbers ── */
-  if (action === "email_channel_save") {
-    // The workspace's own e-mail address (e.g. support@company.com). Clients write to it; the workspace
-    // forwards it to its inbound address; Atlas replies with it as reply-to.
-    const addr = String(body.public_address || "").trim().toLowerCase();
+  if (action === "sender_save") {
+    // A sending address of the workspace (support@company.com…). Unique across the platform.
+    const id = body.id ? String(body.id) : "";
+    const addr = String(body.address || "").trim().toLowerCase();
+    const name = String(body.display_name || "").replace(/[<>"\r\n]/g, "").trim().slice(0, 120);
+    if (addr.length > 200 || !/^[^\s@<>"]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(addr)) return json({ ok: false, msg: "Adresse e-mail invalide." }, 400);
     const inbound = String(await getSecret("INBOUND_EMAIL_DOMAIN") || "").toLowerCase();
-    if (addr) {
-      if (addr.length > 200 || !/^[^\s@<>"]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(addr)) return json({ ok: false, msg: "Adresse e-mail invalide." }, 400);
-      const dom = addr.split("@")[1];
-      if (inbound && (dom === inbound || dom.endsWith(`.${inbound}`))) return json({ ok: false, msg: "Indiquez l’adresse de votre entreprise, pas l’adresse technique de réception." }, 400);
+    const dom = addr.split("@")[1];
+    if (inbound && (dom === inbound || dom.endsWith(`.${inbound}`))) return json({ ok: false, msg: "Indiquez une adresse de votre entreprise, pas l’adresse technique de réception." }, 400);
+    const makeDefault = Boolean(body.is_default);
+    const { count } = await db.from("email_senders").select("id", { count: "exact", head: true }).eq("org_id", org);
+    if (!id && (count || 0) >= 20) return json({ ok: false, msg: "20 adresses au maximum." }, 400);
+    const isDefault = makeDefault || (!id && !count);
+    if (isDefault) await db.from("email_senders").update({ is_default: false }).eq("org_id", org).eq("is_default", true);
+    const row = { address: addr, display_name: name || null, is_default: isDefault };
+    const res = id
+      ? await db.from("email_senders").update(row).eq("id", id).eq("org_id", org).select("id").maybeSingle()
+      : await db.from("email_senders").insert({ ...row, org_id: org, created_by: u.user.id }).select("id").single();
+    if (res.error) return json({ ok: false, msg: /duplicate|unique/i.test(res.error.message) ? "Cette adresse est déjà utilisée par un autre espace." : res.error.message }, 400);
+    if (!res.data) return json({ ok: false, msg: "Adresse introuvable." }, 404);
+    await audit(id ? "update" : "create", "email_sender", String(res.data.id), addr);
+    return json({ ok: true, id: res.data.id, msg: `${addr} enregistrée.` });
+  }
+
+  if (action === "sender_delete") {
+    const id = String(body.id || "");
+    const { data: snd } = await db.from("email_senders").select("id, address, is_default").eq("id", id).eq("org_id", org).maybeSingle();
+    if (!snd) return json({ ok: false, msg: "Adresse introuvable." }, 404);
+    await db.from("email_senders").delete().eq("id", id).eq("org_id", org);
+    if (snd.is_default) {
+      const { data: next } = await db.from("email_senders").select("id").eq("org_id", org).order("created_at").limit(1).maybeSingle();
+      if (next) await db.from("email_senders").update({ is_default: true }).eq("id", next.id);
     }
-    const { data: ch } = await db.from("messaging_channels").select("id, config").eq("org_id", org).eq("kind", "email").maybeSingle();
-    const config = { ...((ch?.config || {}) as Row), public_address: addr || null };
-    if (ch) await db.from("messaging_channels").update({ config, updated_at: new Date().toISOString() }).eq("id", ch.id);
-    else {
-      const { error } = await db.from("messaging_channels").insert({ org_id: org, kind: "email", label: "E-mail", status: "connected", config, created_by: u.user.id });
-      if (error) return json({ ok: false, msg: error.message }, 400);
-    }
-    await audit("update", "email_channel", ch?.id ? String(ch.id) : null, addr || "—");
-    return json({ ok: true, msg: addr ? `Les réponses envoyées depuis Atlas indiqueront ${addr} comme adresse de réponse.` : "Adresse retirée : les réponses n’indiqueront plus d’adresse de réponse." });
+    await audit("delete", "email_sender", id, String(snd.address));
+    return json({ ok: true, msg: "Adresse retirée." });
   }
 
   if (action === "tg_save") {

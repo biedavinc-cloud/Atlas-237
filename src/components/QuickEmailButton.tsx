@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Mail, Loader2, Send, CheckCircle2, AlertCircle } from 'lucide-react';
 import { Modal } from '@/components/Modal';
 import { useConnectedProviders, callIntegrationAction } from '@/lib/integrations';
+import { useEmailSenders, SenderSelect } from '@/components/EmailSenders';
 import { useAuth } from '@/context/AuthContext';
 import { logActivity, type ActivityTarget } from '@/lib/activityLog';
 
@@ -31,6 +32,8 @@ export function QuickEmailButton({ to, name, subject = '', message = '', target,
   const [form, setForm] = useState({ to: to || '', subject, message });
   const [sending, setSending] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; msg: string } | null>(null);
+  const senders = useEmailSenders();
+  const [senderId, setSenderId] = useState('');
   const text = label || 'Email';
 
   // Hidden by the workspace's masking setting: only Atlas (server side)
@@ -51,6 +54,7 @@ export function QuickEmailButton({ to, name, subject = '', message = '', target,
     const res = await callIntegrationAction('send_email', {
       to: masked ? undefined : form.to.trim(), subject: form.subject.trim(), message: form.message,
       ...(record ? { _record: record } : {}),
+      ...(senderId ? { sender_id: senderId } : {}),
     });
     if (res.ok && target) {
       await logActivity(target, 'email', form.subject.trim(), `${fr ? 'Envoyé à' : 'Sent to'} ${form.to.trim()}\n\n${form.message}`);
@@ -74,6 +78,7 @@ export function QuickEmailButton({ to, name, subject = '', message = '', target,
             <input className="input" type="email" value={form.to} readOnly={masked} onChange={e => setForm({ ...form, to: e.target.value })} />
             {masked && <p className="mt-1 text-xs text-ink-500">{fr ? 'Adresse masquée : Atlas l’envoie sans vous la montrer.' : 'Hidden address: Atlas sends it without showing it to you.'}</p>}
           </div>
+          <SenderSelect senders={senders} value={senderId} onChange={setSenderId} fr={fr} />
           <div>
             <label className="label">{fr ? 'Objet' : 'Subject'}</label>
             <input className="input" value={form.subject} onChange={e => setForm({ ...form, subject: e.target.value })} />

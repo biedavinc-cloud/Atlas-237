@@ -135,7 +135,7 @@ and individual pages. Tables expected: contacts, companies, leads, deals, pipeli
 activities, products, quotes, orders, invoices, payments, campaigns, tickets, ai_agents,
 ai_tasks, approvals, workflows, ai_memory, knowledge_documents, integrations, api_keys,
 webhooks, notifications, audit_logs, profiles, organizations. SQL migrations are at
-`supabase/migrations/` (latest: `076_unified_inbox`; 064–069 file versions match the live `schema_migrations`, 070–076 were applied live with their own versions).
+`supabase/migrations/` (latest: `078_email_senders`; 064–069 file versions match the live `schema_migrations`, 070–076 were applied live with their own versions).
 - Whenever you add or edit a `ListPage` `formFields` array, or a direct
   `supabase.from(table).insert({...})` / `.update({...})` call anywhere else,
   double-check every key against the table's real columns in
@@ -1638,13 +1638,18 @@ or inline `lang === 'fr' ? '...' : '...'` ternaries. Key files verified:
   records through the DNS API, refusing anything but a strict subdomain of the apex.
   Verified with a real Resend mail to fintex@in.liafrik.com → conversation, message,
   activity and notification (test rows deleted).
-- **No platform name in anything a client receives**: inbox e-mail replies go out from the
-  workspace's own sender (its Resend app or white-label domain) with reply-to =
-  `messaging_channels.config.public_address` (the workspace's own address, set on the
-  channels page via `telephony-connector` `email_channel_save`; the inbound domain is
-  refused). The workspace forwards that address to its `<slug>@in.liafrik.com` inbound
-  address, which is technical and never put in an outgoing e-mail. The public review
-  page shows only the workspace name/logo. Keep it that way for any new client-facing
-  output.
+- **No platform name in anything a client receives** (078): a workspace's own sending
+  addresses live in `email_senders` (unique address across the platform, one default,
+  written only by `telephony-connector` `sender_save` / `sender_delete`, owner/admin; the
+  inbound domain is refused). `integration-action` `send_email` uses `params.sender_id`
+  (or the default sender) as From AND reply-to; `SenderSelect` (src/components/EmailSenders.tsx)
+  appears in the inbox composer and QuickEmailButton when there are 2+ addresses. The
+  domain must be verified in the Resend account behind the workspace's key (a domain can
+  only be verified in one Resend account: same `resend._domainkey` selector).
+  Receiving: forward the address to `<slug>@in.liafrik.com` (technical, never in an
+  outgoing e-mail), or route it straight to the Atlas Worker with Cloudflare Email Routing
+  on the customer's zone and set `email_senders.inbound_routed = true` (platform only —
+  `email-inbound` maps a non-inbound-domain recipient ONLY through that flag). The public
+  review page shows only the workspace name/logo.
 - **Trading sync**: `sync_due` also retries API connections in `error` every 30 min
   (one broker timeout used to stop the sync for good); Fintex GETs retry once.

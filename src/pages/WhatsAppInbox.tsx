@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Check, CheckCheck, Clock, Loader2, MessageCircle, Search, Send, UserPlus, XCircle, AlertCircle, FileText, RotateCcw, Mail, Link2 } from 'lucide-react';
+import { useEmailSenders, SenderSelect } from '@/components/EmailSenders';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/context/AuthContext';
 import { callFunction } from '@/lib/functions';
@@ -152,6 +153,8 @@ function Thread({ conv, people, lead, onBack, onChanged, numberLabel }: { conv: 
   const wa = conv.channel === 'whatsapp';
   const windowOpen = !wa || Boolean(conv.last_inbound_at && Date.now() - Date.parse(conv.last_inbound_at) < WINDOW);
   const [subject, setSubject] = useState('');
+  const senders = useEmailSenders();
+  const [senderId, setSenderId] = useState('');
   const [linking, setLinking] = useState(false);
   const left = conv.last_inbound_at ? WINDOW - (Date.now() - Date.parse(conv.last_inbound_at)) : 0;
 
@@ -169,7 +172,7 @@ function Thread({ conv, people, lead, onBack, onChanged, numberLabel }: { conv: 
   async function send() {
     if (!text.trim()) return;
     setBusy(true); setErr(null);
-    const r = await callFunction<{ window_closed?: boolean }>('telephony-connector', { action: 'wa_send', conversation_id: conv.id, text, ...(conv.channel === 'email' && subject.trim() ? { subject: subject.trim() } : {}) });
+    const r = await callFunction<{ window_closed?: boolean }>('telephony-connector', { action: 'wa_send', conversation_id: conv.id, text, ...(conv.channel === 'email' && subject.trim() ? { subject: subject.trim() } : {}), ...(conv.channel === 'email' && senderId ? { sender_id: senderId } : {}) });
     setBusy(false);
     if (!r.ok) { setErr(r.msg || 'Erreur'); if (r.window_closed) setTplOpen(true); return; }
     setText(''); setSubject(''); load(); onChanged();
@@ -226,6 +229,7 @@ function Thread({ conv, people, lead, onBack, onChanged, numberLabel }: { conv: 
       </div>
       <footer className="border-t border-ink-100 p-3">
         {wa && <p className={`mb-2 flex items-center gap-1.5 text-xs ${windowOpen ? 'text-success-700' : 'text-warning-700'}`}><Clock size={12} />{windowOpen ? (fr ? `Fenêtre de 24 h ouverte encore ${Math.max(1, Math.floor(left / 3600_000))} h` : `24 h window open for ${Math.max(1, Math.floor(left / 3600_000))} more h`) : (fr ? 'Fenêtre de 24 h fermée : seul un modèle approuvé peut être envoyé.' : '24 h window closed: only an approved template can be sent.')}</p>}
+        {conv.channel === 'email' && <SenderSelect senders={senders} value={senderId} onChange={setSenderId} fr={fr} className="mb-2" />}
         {conv.channel === 'email' && <input className="input mb-2 h-9 text-sm" value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={300} placeholder={conv.subject ? `${fr ? 'Objet' : 'Subject'} : ${/^re:/i.test(conv.subject) ? conv.subject : `Re: ${conv.subject}`}` : (fr ? 'Objet' : 'Subject')} aria-label={fr ? 'Objet' : 'Subject'} />}
         {err && <p className="mb-2 rounded-lg bg-error-50 px-3 py-2 text-xs text-error-700">{err}</p>}
         <div className="flex items-end gap-2">

@@ -24,11 +24,17 @@ Deno.serve(async (req) => {
 
   const toAddr = body.to.toLowerCase().trim();
   const [local, domain] = toAddr.split("@");
-  if (s.INBOUND_EMAIL_DOMAIN && domain !== s.INBOUND_EMAIL_DOMAIN.toLowerCase()) return json({ ok: false, error: "Unknown domain" }, 404);
-  const slug = local.split("+")[0];
-
   const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
-  const { data: org } = await db.from("organizations").select("id, plan").eq("slug", slug).maybeSingle();
+  let org: { id: string; plan: string } | null = null;
+  const technical = !s.INBOUND_EMAIL_DOMAIN || domain === s.INBOUND_EMAIL_DOMAIN.toLowerCase();
+  if (technical) {
+    org = (await db.from("organizations").select("id, plan").eq("slug", local.split("+")[0]).maybeSingle()).data;
+  } else {
+    // A workspace's own address routed straight to Atlas (email_senders.inbound_routed, set only
+    // by the platform once the Cloudflare rule exists — an org cannot claim someone else's address).
+    const { data: snd } = await db.from("email_senders").select("org_id").eq("address", toAddr).eq("inbound_routed", true).maybeSingle();
+    if (snd) org = (await db.from("organizations").select("id, plan").eq("id", snd.org_id).maybeSingle()).data;
+  }
   if (!org || !["pro", "enterprise"].includes(org.plan)) return json({ ok: false, error: "Unknown mailbox" }, 404);
 
   const bytes = Uint8Array.from(atob(body.raw), (c) => c.charCodeAt(0));
@@ -65,12 +71,12 @@ Deno.serve(async (req) => {
   {
     let { data: ch } = await db.from("messaging_channels").select("id, team_id, config").eq("org_id", org.id).eq("kind", "email").maybeSingle();
     if (!ch) {
-      const ins = await db.from("messaging_channels").insert({ org_id: org.id, kind: "email", label: "E-mail", status: "connected", config: { address: toAddr } }).select("id, team_id, config").single();
+      const ins = await db.from("messaging_channels").insert({ org_id: org.id, kind: "email", label: "E-mail", status: "connected", config: technical ? { address: toAddr } : {} }).select("id, team_id, config").single();
       ch = ins.data ?? (await db.from("messaging_channels").select("id, team_id, config").eq("org_id", org.id).eq("kind", "email").maybeSingle()).data;
     }
     if (ch) {
       const now = new Date().toISOString();
-      await db.from("messaging_channels").update({ last_event_at: now, status: "connected", config: { ...((ch.config || {}) as Record<string, unknown>), address: toAddr } }).eq("id", ch.id);
+      await db.from("messaging_channels").update({ last_event_at: now, status: "connected", config: { ...((ch.config || {}) as Record<string, unknown>), ...(technical ? { address: toAddr } : {}) } }).eq("id", ch.id);
       let { data: conv } = await db.from("wa_conversations").select("id, unread, contact_id, assigned_to").eq("channel_id", ch.id).eq("wa_id", fromEmail).maybeSingle();
       if (!conv) {
         const ins = await db.from("wa_conversations").insert({ org_id: org.id, channel: "email", channel_id: ch.id, wa_id: fromEmail, contact_id: contactId, profile_name: fromName || fromEmail, assigned_to: owner, team_id: ch.team_id, subject }).select("id, unread, contact_id, assigned_to").single();

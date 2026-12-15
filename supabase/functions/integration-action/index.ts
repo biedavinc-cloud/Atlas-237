@@ -563,9 +563,29 @@ Deno.serve(async (req: Request) => {
       p.agent_email = me?.email || callerEmail || "";
     }
 
+    // Workspace sending addresses (078): the chosen one (or the default) is the From and the reply-to.
+    let runConfig = integ.config as Record<string, string>;
+    if (action === "send_email") {
+      const senderOrg = String((integ as { org_id?: string }).org_id || callerOrgId || "");
+      const wanted = p.sender_id ? String(p.sender_id) : "";
+      delete p.sender_id;
+      if (senderOrg) {
+        const admin = createClient(Deno.env.get("SUPABASE_URL")!, serviceRoleKey);
+        let q = admin.from("email_senders").select("address, display_name").eq("org_id", senderOrg);
+        q = wanted ? q.eq("id", wanted) : q.eq("is_default", true);
+        const { data: snd } = await q.maybeSingle();
+        if (wanted && !snd) return json({ ok: false, msg: "Adresse d’envoi inconnue." }, 400);
+        if (snd) {
+          const nm = String(snd.display_name || "").replace(/[<>"\r\n]/g, "").trim();
+          runConfig = { ...runConfig, from_email: nm ? `${nm} <${snd.address}>` : String(snd.address) };
+          p.reply_to = String(snd.address);
+        }
+      }
+    }
+
     const result = action === "shopify_create_customer"
       ? await shopifyCreateCustomer(createClient(Deno.env.get("SUPABASE_URL")!, serviceRoleKey), integ as ShopifyIntegration, p)
-      : await handler.run(integ.config as Record<string, string>, p);
+      : await handler.run(runConfig, p);
     // Never echo a resolved e-mail/phone back to a browser that may not see it.
     for (const v of scrub) if (v.length > 3) result.msg = result.msg.split(v).join("•••");
     return new Response(JSON.stringify(result), { headers: { ...corsHeaders, "Content-Type": "application/json" } });
