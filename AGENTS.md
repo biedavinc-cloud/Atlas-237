@@ -135,7 +135,7 @@ and individual pages. Tables expected: contacts, companies, leads, deals, pipeli
 activities, products, quotes, orders, invoices, payments, campaigns, tickets, ai_agents,
 ai_tasks, approvals, workflows, ai_memory, knowledge_documents, integrations, api_keys,
 webhooks, notifications, audit_logs, profiles, organizations. SQL migrations are at
-`supabase/migrations/` (latest: `072_telephony_webhook`; 064–069 file versions match the live `schema_migrations`, 070–072 were applied live with their own versions).
+`supabase/migrations/` (latest: `076_unified_inbox`; 064–069 file versions match the live `schema_migrations`, 070–076 were applied live with their own versions).
 - Whenever you add or edit a `ListPage` `formFields` array, or a direct
   `supabase.from(table).insert({...})` / `.update({...})` call anywhere else,
   double-check every key against the table's real columns in
@@ -1595,3 +1595,39 @@ or inline `lang === 'fr' ? '...' : '...'` ternaries. Key files verified:
 - **Custom fields**: types text, textarea, number, currency (+ ISO code, stored as a
   number), date, checkbox, select, multiselect (array), url, email, phone; ListPage
   form/import and `CustomFieldsCard` handle each.
+
+## Speed, bulk assignment, unified inbox (073–076, Dec 2026)
+- **RLS initplan** (073): every policy calling `auth.uid()`, `user_org_id()` or
+  `is_super_admin(auth.uid())` directly now wraps it in a scalar sub-select, so it
+  runs once per query instead of once per row. Visible rows were compared before and
+  after as a real user and as anon (identical). Write new policies the same way:
+  `org_id = (select public.user_org_id())`.
+- **074**: trigger functions (`brokerage_on_*`) and `seed_brokerage_roles()` are not
+  callable through /rest/v1/rpc; `set_business_type()` still seeds the roles.
+- **Bundle**: the demo client + sample data load only in demo mode
+  (`loadDemoClient()` in `src/lib/supabase.ts`, awaited by `main.tsx`; `supabase` is a
+  `let` live binding — never read it at module load). Landing blog cards import the
+  posts after first paint; legal pages are lazy. Main chunk 538 → 396 KB.
+- **Updates**: `sw.js` registered with `updateViaCache: 'none'`, checked every 10 min
+  and when the tab returns; a waiting version is applied silently when no input or
+  dialog is open (hidden tab, or 30 s idle), otherwise the toast stays.
+- **Mobile**: `.overflow-x-auto` contains absolutely positioned children (index.css):
+  the sr-only label of table action columns made every list page scroll sideways.
+- **Bulk assignment** (075): `BulkAssignBar` (`src/components/BulkAssignBar.tsx`) +
+  `ListPage bulkAssign="leads|contacts|deals"` (row checkboxes, select a page or every
+  match ≤ 5 000) and the traders `DataGrid selection` (sales / retention agent).
+  `assign_records` / `distribute_records` (owner/admin/manager, Pro+, traders need
+  `brokerage`) notify each assignee once via `notify_assignments()`.
+- **Unified inbox** (076): `wa_conversations.channel` ('whatsapp'|'telegram'|'email'),
+  `channel_id` → `messaging_channels` (telegram bots, the workspace e-mail inbox),
+  `subject`. `telegram-webhook` (verify_jwt=false, `X-Telegram-Bot-Api-Secret-Token`,
+  private chats, shared phone links the contact); `email-inbound` also writes the
+  conversation; `telephony-connector` `wa_send` dispatches by channel (Telegram
+  sendMessage; e-mail through `integration-action` send_email with the inbound
+  address as `reply_to`), `wa_link_contact`, `tg_save` (getMe + setWebhook) /
+  `tg_delete`. Page `/app/whatsapp` = "Boîte de réception", channels page lists
+  WhatsApp numbers, Telegram bots and the e-mail inbox. The e-mail channel needs the
+  inbound address live (Cloudflare Email Routing — owner task) and Resend or a
+  white-label domain to reply.
+- **Trading sync**: `sync_due` also retries API connections in `error` every 30 min
+  (one broker timeout used to stop the sync for good); Fintex GETs retry once.
