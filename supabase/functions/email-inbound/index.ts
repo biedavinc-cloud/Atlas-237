@@ -63,14 +63,14 @@ Deno.serve(async (req) => {
   // read and answer from Atlas. The channel row is created on the first e-mail.
   let convId: string | null = null;
   {
-    let { data: ch } = await db.from("messaging_channels").select("id, team_id").eq("org_id", org.id).eq("kind", "email").maybeSingle();
+    let { data: ch } = await db.from("messaging_channels").select("id, team_id, config").eq("org_id", org.id).eq("kind", "email").maybeSingle();
     if (!ch) {
-      const ins = await db.from("messaging_channels").insert({ org_id: org.id, kind: "email", label: "E-mail", status: "connected", config: { address: toAddr } }).select("id, team_id").single();
-      ch = ins.data ?? (await db.from("messaging_channels").select("id, team_id").eq("org_id", org.id).eq("kind", "email").maybeSingle()).data;
+      const ins = await db.from("messaging_channels").insert({ org_id: org.id, kind: "email", label: "E-mail", status: "connected", config: { address: toAddr } }).select("id, team_id, config").single();
+      ch = ins.data ?? (await db.from("messaging_channels").select("id, team_id, config").eq("org_id", org.id).eq("kind", "email").maybeSingle()).data;
     }
     if (ch) {
       const now = new Date().toISOString();
-      await db.from("messaging_channels").update({ last_event_at: now, status: "connected", config: { address: toAddr } }).eq("id", ch.id);
+      await db.from("messaging_channels").update({ last_event_at: now, status: "connected", config: { ...((ch.config || {}) as Record<string, unknown>), address: toAddr } }).eq("id", ch.id);
       let { data: conv } = await db.from("wa_conversations").select("id, unread, contact_id, assigned_to").eq("channel_id", ch.id).eq("wa_id", fromEmail).maybeSingle();
       if (!conv) {
         const ins = await db.from("wa_conversations").insert({ org_id: org.id, channel: "email", channel_id: ch.id, wa_id: fromEmail, contact_id: contactId, profile_name: fromName || fromEmail, assigned_to: owner, team_id: ch.team_id, subject }).select("id, unread, contact_id, assigned_to").single();

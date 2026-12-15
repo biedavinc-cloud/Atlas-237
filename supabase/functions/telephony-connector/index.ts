@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { getSecret } from "../_shared/secrets.ts";
 
 // Dialers, SIP / voice carriers and WhatsApp Cloud API numbers per org.
 // Actions (JWT): list | save | test | delete | wa_save | wa_test | wa_delete.
@@ -281,10 +282,11 @@ Deno.serve(async (req) => {
         return json({ ok: r.ok, msg: r.ok ? "Envoyé." : `Telegram a refusé : ${r.msg}` });
       }
       if (conv.channel === "email") {
-        // Through integration-action (the org's Resend app, or its white-label domain), as the caller,
-        // with the workspace inbound address as reply-to so the client's answer comes back here.
+        // Through integration-action (the org's Resend app, or its white-label domain), as the caller.
+        // Reply-to = the workspace's OWN public address (which it forwards to the inbound address), never
+        // the platform's inbound address: no platform domain may appear in an e-mail a client receives.
         const { data: ch } = await db.from("messaging_channels").select("config").eq("id", String(conv.channel_id)).eq("org_id", org).maybeSingle();
-        const replyTo = String(((ch?.config || {}) as Row).address || "");
+        const replyTo = String(((ch?.config || {}) as Row).public_address || "");
         const subj = String(body.subject || "").trim() || (conv.subject ? (/^re:/i.test(String(conv.subject)) ? String(conv.subject) : `Re: ${conv.subject}`) : "Message");
         let r: { ok: boolean; msg: string };
         try {
@@ -503,6 +505,27 @@ Deno.serve(async (req) => {
   }
 
   /* ── WhatsApp Cloud API numbers ── */
+  if (action === "email_channel_save") {
+    // The workspace's own e-mail address (e.g. support@company.com). Clients write to it; the workspace
+    // forwards it to its inbound address; Atlas replies with it as reply-to.
+    const addr = String(body.public_address || "").trim().toLowerCase();
+    const inbound = String(await getSecret("INBOUND_EMAIL_DOMAIN") || "").toLowerCase();
+    if (addr) {
+      if (addr.length > 200 || !/^[^\s@<>"]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(addr)) return json({ ok: false, msg: "Adresse e-mail invalide." }, 400);
+      const dom = addr.split("@")[1];
+      if (inbound && (dom === inbound || dom.endsWith(`.${inbound}`))) return json({ ok: false, msg: "Indiquez l’adresse de votre entreprise, pas l’adresse technique de réception." }, 400);
+    }
+    const { data: ch } = await db.from("messaging_channels").select("id, config").eq("org_id", org).eq("kind", "email").maybeSingle();
+    const config = { ...((ch?.config || {}) as Row), public_address: addr || null };
+    if (ch) await db.from("messaging_channels").update({ config, updated_at: new Date().toISOString() }).eq("id", ch.id);
+    else {
+      const { error } = await db.from("messaging_channels").insert({ org_id: org, kind: "email", label: "E-mail", status: "connected", config, created_by: u.user.id });
+      if (error) return json({ ok: false, msg: error.message }, 400);
+    }
+    await audit("update", "email_channel", ch?.id ? String(ch.id) : null, addr || "—");
+    return json({ ok: true, msg: addr ? `Les réponses envoyées depuis Atlas indiqueront ${addr} comme adresse de réponse.` : "Adresse retirée : les réponses n’indiqueront plus d’adresse de réponse." });
+  }
+
   if (action === "tg_save") {
     // Connect a Telegram bot (token from @BotFather): checked with getMe, webhook set with a secret token.
     const label = String(body.label || "Telegram").trim().slice(0, 80) || "Telegram";

@@ -863,6 +863,45 @@ function DialerWebhookModal({ conn, provider, name, onClose }: { conn: Row; prov
 }
 
 /** Telegram bots and the workspace e-mail inbox, next to the WhatsApp numbers (migration 076). */
+/** The workspace e-mail inbox: its OWN address (shown to clients) and the technical address it forwards to. */
+function EmailChannelCard({ fr, canManage, mail, onSaved }: { fr: boolean; canManage: boolean; mail?: Row; onSaved: () => void }) {
+  const cfg = (mail?.config || {}) as Row;
+  const inbound = String(cfg.address || '');
+  const [addr, setAddr] = useState(String(cfg.public_address || ''));
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; msg: string } | null>(null);
+  useEffect(() => { setAddr(String(cfg.public_address || '')); }, [cfg.public_address]);
+  async function save() {
+    setBusy(true); setMsg(null);
+    const r = await callFunction('telephony-connector', { action: 'email_channel_save', public_address: addr.trim() });
+    setBusy(false); setMsg({ ok: r.ok, msg: r.msg || '' });
+    if (r.ok) onSaved();
+  }
+  return (
+    <div className="card space-y-4 p-5 text-sm text-ink-600">
+      <div>
+        <p className="font-semibold text-ink-900">{fr ? 'Votre adresse e-mail' : 'Your e-mail address'}</p>
+        <p className="mt-1">{fr ? 'L’adresse de votre entreprise que vos clients connaissent (ex. support@votresociete.com). Les e-mails partent depuis votre propre compte (Resend ou domaine en marque blanche) et les réponses de vos clients reviennent à cette adresse.' : 'Your company address that your clients know (e.g. support@yourcompany.com). E-mails go out from your own account (Resend or white-label domain) and your clients’ replies come back to this address.'}</p>
+        {canManage ? (
+          <div className="mt-2 flex flex-wrap gap-2">
+            <input className="input max-w-sm flex-1" type="email" autoComplete="off" placeholder="support@votresociete.com" value={addr} maxLength={200} onChange={(e) => setAddr(e.target.value)} />
+            <button className="btn-primary btn-sm" disabled={busy} onClick={save}>{busy ? <Loader2 size={14} className="animate-spin" /> : null} {fr ? 'Enregistrer' : 'Save'}</button>
+          </div>
+        ) : <p className="mt-2 font-medium text-ink-900">{String(cfg.public_address || '—')}</p>}
+        {msg && <div className="mt-2"><Result r={msg} /></div>}
+      </div>
+      <div className="border-t border-ink-100 pt-4">
+        <p className="font-semibold text-ink-900">{fr ? 'Recevoir dans Atlas' : 'Receive in Atlas'}</p>
+        {inbound ? (
+          <p className="mt-1">{fr ? 'Dans votre messagerie, transférez automatiquement votre adresse vers ' : 'In your mailbox, automatically forward your address to '}<code className="rounded bg-ink-50 px-1">{inbound}</code>{fr ? '. C’est une adresse technique : vos clients ne la voient jamais, chaque e-mail reçu ouvre une conversation dans la Boîte de réception.' : '. It is a technical address: your clients never see it, and each e-mail received opens a conversation in the Inbox.'}</p>
+        ) : (
+          <p className="mt-1">{fr ? 'Activez l’adresse de réception dans Workspace (offres Pro et Enterprise), puis transférez votre adresse vers elle : chaque e-mail reçu ouvrira une conversation ici.' : 'Turn on the inbound address in Workspace (Pro and Enterprise), then forward your address to it: each e-mail received will open a conversation here.'}</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function OtherChannels({ fr, canManage, teams }: { fr: boolean; canManage: boolean; teams: { id: string; name: string }[] }) {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [form, setForm] = useState<{ id?: string; label: string; team_id: string; bot_token: string } | null>(null);
@@ -916,12 +955,8 @@ function OtherChannels({ fr, canManage, teams }: { fr: boolean; canManage: boole
         </div>
       )}
       {msg && !form && <Result r={msg} />}
-      <h2 className="pt-2 text-lg font-bold text-ink-900">{fr ? 'E-mail' : 'E-mail'}</h2>
-      <p className="card p-5 text-sm text-ink-600">
-        {mail
-          ? <>{fr ? 'Les e-mails envoyés à ' : 'E-mails sent to '}<code className="rounded bg-ink-50 px-1">{String(((mail.config || {}) as Row).address || '')}</code>{fr ? ' arrivent dans la Boîte de réception ; les réponses partent depuis votre domaine (Resend ou marque blanche), avec cette adresse en réponse.' : ' land in the Inbox; replies go out from your domain (Resend or white label), with this address as reply-to.'}</>
-          : (fr ? 'Activez l’adresse de réception de l’espace dans Workspace (offres Pro et Enterprise) : chaque e-mail reçu crée une conversation ici. Pour répondre depuis Atlas, connectez Resend (Marketplace) ou votre domaine en marque blanche.' : 'Turn on the workspace inbound address in Workspace (Pro and Enterprise): each e-mail received opens a conversation here. To reply from Atlas, connect Resend (Marketplace) or your white-label domain.')}
-      </p>
+      <h2 className="pt-2 text-lg font-bold text-ink-900">E-mail</h2>
+      <EmailChannelCard fr={fr} canManage={canManage} mail={mail} onSaved={load} />
       {form && (
         <Modal open onClose={() => setForm(null)} title={form.id ? (fr ? 'Bot Telegram' : 'Telegram bot') : (fr ? 'Connecter un bot Telegram' : 'Connect a Telegram bot')} description={fr ? 'Le jeton est vérifié auprès de Telegram (getMe) puis Atlas enregistre son webhook avec un secret. Il n’est jamais réaffiché.' : 'The token is checked with Telegram (getMe), then Atlas sets its webhook with a secret. It is never shown again.'}>
           <div className="space-y-3">

@@ -16,7 +16,6 @@ import { leadFields, contactFields } from '@/lib/entityFields';
 import { readTable } from '@/lib/pii';
 import { loadPublicConfig, publicKey } from '@/lib/platformConfig';
 import { formatAmount } from '@/lib/i18n-countries';
-import { Logo } from '@/components/Logo';
 import { useDispositions, resetDispositionsCache } from '@/components/CallOutcome';
 import type { Disposition } from '@/lib/dispositionsData';
 import {
@@ -861,6 +860,8 @@ export function PublicReviewPage() {
   const [err, setErr] = useState('');
 
   useEffect(() => { supabase.rpc('get_review_request', { p_token: token }).then(({ data }) => setInfo((data as typeof info) || null)); }, [token]);
+  // A client-facing page: only the workspace's own name, never the platform's.
+  useEffect(() => { if (info?.org) document.title = info.org; }, [info]);
 
   async function send() {
     if (!rating) return;
@@ -890,7 +891,6 @@ export function PublicReviewPage() {
             <button className="btn-primary mt-5 w-full" disabled={!rating || state === 'sending'} onClick={send}>{state === 'sending' ? <Loader2 size={16} className="animate-spin" /> : null} {fr ? 'Envoyer mon avis' : 'Send my review'}</button>
           </>
         )}
-        <p className="mt-6 flex items-center justify-center gap-1.5 text-xs text-ink-400"><Logo size={14} /> Atlas CRM</p>
       </div>
     </main>
   );
