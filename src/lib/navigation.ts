@@ -68,11 +68,11 @@ export const NAV_SECTIONS: NavSection[] = [
     items: [
       { to: '/app/brokerage', access: 'trading', labelKey: 'nav.brokerageOverview', icon: LineChart, keywords: 'courtage brokerage ftd dépôts deposits retraits withdrawals net' },
       { to: '/app/traders', access: 'traders', labelKey: 'nav.traders', icon: CandlestickChart, keywords: 'trader client compte account kyc rétention retention segment' },
-      { to: '/app/whatsapp', access: 'whatsapp', labelKey: 'nav.whatsappInbox', icon: MessageCircle, keywords: 'whatsapp boîte inbox conversation message client' },
+      { to: '/app/whatsapp', access: 'whatsapp', labelKey: 'nav.whatsappInbox', icon: MessageCircle, keywords: 'whatsapp telegram email e-mail boîte réception inbox conversation message client' },
       { to: '/app/contact-center', access: 'telephony', labelKey: 'nav.contactCenter', icon: Headset, keywords: 'agents appels calls conversions centre de contact call center' },
       { to: '/app/trading-platforms', access: 'connectors', labelKey: 'nav.tradingPlatforms', icon: Radio, keywords: 'mt4 mt5 metatrader ctrader dxtrade match-trader tradingview plateforme connecteur sync' },
       { to: '/app/telephony', access: 'connectors', labelKey: 'nav.telephony', icon: PhoneCall, keywords: 'dialer sip voip twilio telnyx vicidial aircall five9 opérateur carrier' },
-      { to: '/app/whatsapp-numbers', access: 'connectors', labelKey: 'nav.whatsappNumbers', icon: MessageCircle, keywords: 'whatsapp cloud api numéro number meta' },
+      { to: '/app/whatsapp-numbers', access: 'connectors', labelKey: 'nav.whatsappNumbers', icon: MessageCircle, keywords: 'whatsapp telegram bot email canal channel cloud api numéro number meta' },
     ],
   },
   {

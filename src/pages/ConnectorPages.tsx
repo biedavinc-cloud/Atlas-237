@@ -534,8 +534,8 @@ export function WhatsAppNumbersPage() {
   return (
     <BrokerageGate>
       <div className="animate-fade-in space-y-6">
-        <PageHeader title={fr ? 'Numéros WhatsApp' : 'WhatsApp numbers'}
-          subtitle={fr ? 'API officielle WhatsApp Cloud (Meta) uniquement. Les messages reçus arrivent dans la Boîte WhatsApp. Plusieurs numéros par courtier, chacun rattachable à une équipe. Hors de la fenêtre de 24 h après le dernier message du client, Meta n’autorise que des modèles approuvés.' : 'Official WhatsApp Cloud API (Meta) only. Inbound messages land in the WhatsApp inbox. Several numbers per brokerage, each can belong to a team. Outside the 24-hour window after the client’s last message, Meta only allows approved templates.'}
+        <PageHeader title={fr ? 'Canaux de messagerie' : 'Messaging channels'}
+          subtitle={fr ? 'WhatsApp (API officielle WhatsApp Cloud de Meta uniquement), Telegram et e-mail. Les messages reçus arrivent dans la Boîte de réception. Plusieurs numéros par courtier, chacun rattachable à une équipe. Hors de la fenêtre de 24 h après le dernier message du client, Meta n’autorise que des modèles approuvés.' : 'WhatsApp (official Meta WhatsApp Cloud API only), Telegram and e-mail. Inbound messages land in the Inbox. Several numbers per brokerage, each can belong to a team. Outside the 24-hour window after the client’s last message, Meta only allows approved templates.'}
           actions={data?.can_manage ? <button className="btn-primary btn-sm" onClick={() => setEditing('new')}><Plus size={14} /> {fr ? 'Ajouter un numéro' : 'Add a number'}</button> : undefined} />
         {err && <Result r={{ ok: false, msg: err }} />}
         {!data && !err ? <Loading /> : data && (
@@ -578,6 +578,7 @@ export function WhatsAppNumbersPage() {
             </div>
           )
         )}
+        <OtherChannels fr={fr} canManage={Boolean(data?.can_manage)} teams={teams} />
         {editing && data && <WaModal n={editing === 'new' ? undefined : editing} teams={teams} tokenSet={editing !== 'new' ? (data.secrets_set[String(editing.id)] || []).includes('access_token') : false} secretSet={editing !== 'new' ? (data.secrets_set[String(editing.id)] || []).includes('app_secret') : false} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />}
       </div>
     </BrokerageGate>
@@ -858,5 +859,90 @@ function DialerWebhookModal({ conn, provider, name, onClose }: { conn: Row; prov
         </div>
       )}
     </Modal>
+  );
+}
+
+/** Telegram bots and the workspace e-mail inbox, next to the WhatsApp numbers (migration 076). */
+function OtherChannels({ fr, canManage, teams }: { fr: boolean; canManage: boolean; teams: { id: string; name: string }[] }) {
+  const [rows, setRows] = useState<Row[] | null>(null);
+  const [form, setForm] = useState<{ id?: string; label: string; team_id: string; bot_token: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; msg: string } | null>(null);
+  const load = useCallback(() => { supabase.from('messaging_channels').select('*').order('created_at').then(({ data }) => setRows((data || []) as Row[])); }, []);
+  useEffect(() => { load(); }, [load]);
+  const bots = (rows || []).filter((r) => r.kind === 'telegram');
+  const mail = (rows || []).find((r) => r.kind === 'email');
+  async function save() {
+    if (!form) return;
+    setBusy(true); setMsg(null);
+    const r = await callFunction('telephony-connector', { action: 'tg_save', id: form.id, label: form.label, team_id: form.team_id || null, bot_token: form.bot_token || undefined });
+    setBusy(false); setMsg({ ok: r.ok, msg: r.msg || '' });
+    if (r.ok) { setForm(null); load(); }
+  }
+  async function del(r: Row) {
+    if (!window.confirm(fr ? `Déconnecter le bot « ${String(r.label)} » ? Les conversations Telegram seront supprimées.` : `Disconnect the bot “${String(r.label)}”? Its Telegram conversations will be deleted.`)) return;
+    const res = await callFunction('telephony-connector', { action: 'tg_delete', id: r.id });
+    setMsg({ ok: res.ok, msg: res.msg || (res.ok ? (fr ? 'Bot déconnecté.' : 'Bot disconnected.') : '') }); load();
+  }
+  return (
+    <section className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-lg font-bold text-ink-900">Telegram</h2>
+        {canManage && <button className="btn-secondary btn-sm" onClick={() => { setMsg(null); setForm({ label: 'Telegram', team_id: '', bot_token: '' }); }}><Plus size={14} /> {fr ? 'Connecter un bot' : 'Connect a bot'}</button>}
+      </div>
+      {rows === null ? <Loading /> : bots.length === 0 ? (
+        <p className="card p-5 text-sm text-ink-600">{fr ? 'Créez un bot avec @BotFather sur Telegram (/newbot), copiez son jeton et connectez-le ici : les messages privés reçus par le bot arrivent dans la Boîte de réception, vos agents répondent depuis Atlas. Un client peut partager son numéro avec le bot pour être relié à sa fiche.' : 'Create a bot with @BotFather on Telegram (/newbot), copy its token and connect it here: private messages to the bot land in the Inbox and your agents answer from Atlas. A client can share their number with the bot to be linked to their record.'}</p>
+      ) : (
+        <div className="grid gap-3 md:grid-cols-2">
+          {bots.map((b) => {
+            const cfg = (b.config || {}) as Row;
+            return (
+              <div key={String(b.id)} className="card p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div><p className="font-semibold text-ink-900">{String(b.label)}</p><p className="text-sm text-ink-600">{cfg.bot_username ? <a className="text-primary-700 hover:underline" href={`https://t.me/${String(cfg.bot_username)}`} target="_blank" rel="noreferrer noopener">@{String(cfg.bot_username)}</a> : '—'}</p></div>
+                  <StatusBadge s={String(b.status) === 'connected' ? 'connected' : String(b.status) === 'error' ? 'error' : 'not_connected'} fr={fr} />
+                </div>
+                <p className="mt-2 text-xs text-ink-500">{fr ? 'Équipe' : 'Team'} : {teams.find((t) => t.id === b.team_id)?.name || (fr ? 'toute l’organisation' : 'whole organization')}{b.last_event_at ? ` · ${fr ? 'dernier message' : 'last message'} ${ago(String(b.last_event_at), fr)}` : ''}</p>
+                {b.last_error ? <p className="mt-1 text-xs text-error-600">{String(b.last_error)}</p> : null}
+                {canManage && (
+                  <div className="mt-3 flex gap-2">
+                    <button className="btn-secondary btn-sm" onClick={() => { setMsg(null); setForm({ id: String(b.id), label: String(b.label), team_id: String(b.team_id || ''), bot_token: '' }); }}><Settings2 size={13} /> {fr ? 'Réglages' : 'Settings'}</button>
+                    <button className="btn-icon hover:text-error-600" aria-label={fr ? 'Déconnecter' : 'Disconnect'} onClick={() => del(b)}><Trash2 size={13} /></button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {msg && !form && <Result r={msg} />}
+      <h2 className="pt-2 text-lg font-bold text-ink-900">{fr ? 'E-mail' : 'E-mail'}</h2>
+      <p className="card p-5 text-sm text-ink-600">
+        {mail
+          ? <>{fr ? 'Les e-mails envoyés à ' : 'E-mails sent to '}<code className="rounded bg-ink-50 px-1">{String(((mail.config || {}) as Row).address || '')}</code>{fr ? ' arrivent dans la Boîte de réception ; les réponses partent depuis votre domaine (Resend ou marque blanche), avec cette adresse en réponse.' : ' land in the Inbox; replies go out from your domain (Resend or white label), with this address as reply-to.'}</>
+          : (fr ? 'Activez l’adresse de réception de l’espace dans Workspace (offres Pro et Enterprise) : chaque e-mail reçu crée une conversation ici. Pour répondre depuis Atlas, connectez Resend (Marketplace) ou votre domaine en marque blanche.' : 'Turn on the workspace inbound address in Workspace (Pro and Enterprise): each e-mail received opens a conversation here. To reply from Atlas, connect Resend (Marketplace) or your white-label domain.')}
+      </p>
+      {form && (
+        <Modal open onClose={() => setForm(null)} title={form.id ? (fr ? 'Bot Telegram' : 'Telegram bot') : (fr ? 'Connecter un bot Telegram' : 'Connect a Telegram bot')} description={fr ? 'Le jeton est vérifié auprès de Telegram (getMe) puis Atlas enregistre son webhook avec un secret. Il n’est jamais réaffiché.' : 'The token is checked with Telegram (getMe), then Atlas sets its webhook with a secret. It is never shown again.'}>
+          <div className="space-y-3">
+            <label className="block text-sm font-medium text-ink-700">{fr ? 'Nom' : 'Name'}<input className="input mt-1" value={form.label} maxLength={80} onChange={(e) => setForm({ ...form, label: e.target.value })} /></label>
+            <label className="block text-sm font-medium text-ink-700">{fr ? 'Jeton du bot (@BotFather)' : 'Bot token (@BotFather)'}
+              <input className="input mt-1 font-mono text-xs" type="password" autoComplete="off" value={form.bot_token} placeholder={form.id ? (fr ? 'Laisser vide pour garder le jeton actuel' : 'Leave empty to keep the current token') : '123456789:AA…'} onChange={(e) => setForm({ ...form, bot_token: e.target.value })} />
+            </label>
+            <label className="block text-sm font-medium text-ink-700">{fr ? 'Équipe' : 'Team'}
+              <select className="input mt-1" value={form.team_id} onChange={(e) => setForm({ ...form, team_id: e.target.value })}>
+                <option value="">{fr ? 'Toute l’organisation' : 'Whole organization'}</option>
+                {teams.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+              </select>
+            </label>
+            {msg && <Result r={msg} />}
+            <div className="flex justify-end gap-2">
+              <button className="btn-secondary btn-sm" onClick={() => setForm(null)}>{fr ? 'Annuler' : 'Cancel'}</button>
+              <button className="btn-primary btn-sm" disabled={busy || (!form.id && !form.bot_token.trim())} onClick={save}>{busy && <Loader2 size={14} className="animate-spin" />}{fr ? 'Vérifier et connecter' : 'Check and connect'}</button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </section>
   );
 }

@@ -114,7 +114,9 @@ async function sendEmail(config: Record<string, string>, params: Record<string, 
     headers: { Authorization: `Bearer ${config.api_key}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       from: config.from_email,
-      ...(config.reply_to ? { reply_to: config.reply_to } : {}),
+      // a caller-provided reply-to (unified inbox: the workspace inbound address) wins over the app's
+      ...(typeof params.reply_to === "string" && /^[^\s@<>]+@[^\s@<>]+\.[a-z]{2,}$/i.test(params.reply_to) ? { reply_to: params.reply_to }
+        : config.reply_to ? { reply_to: config.reply_to } : {}),
       to: [String(to)],
       subject: String(subject),
       text: String(message),

@@ -59,7 +59,33 @@ Deno.serve(async (req) => {
   }).select("id").single();
   if (error) return json({ ok: false, error: error.message }, 500);
 
-  const link = contactId ? `/app/contacts/${contactId}` : leadId ? `/app/leads/${leadId}` : null;
+  // Unified inbox (076): one conversation per sender on the workspace's e-mail channel, so agents can
+  // read and answer from Atlas. The channel row is created on the first e-mail.
+  let convId: string | null = null;
+  {
+    let { data: ch } = await db.from("messaging_channels").select("id, team_id").eq("org_id", org.id).eq("kind", "email").maybeSingle();
+    if (!ch) {
+      const ins = await db.from("messaging_channels").insert({ org_id: org.id, kind: "email", label: "E-mail", status: "connected", config: { address: toAddr } }).select("id, team_id").single();
+      ch = ins.data ?? (await db.from("messaging_channels").select("id, team_id").eq("org_id", org.id).eq("kind", "email").maybeSingle()).data;
+    }
+    if (ch) {
+      const now = new Date().toISOString();
+      await db.from("messaging_channels").update({ last_event_at: now, status: "connected", config: { address: toAddr } }).eq("id", ch.id);
+      let { data: conv } = await db.from("wa_conversations").select("id, unread, contact_id, assigned_to").eq("channel_id", ch.id).eq("wa_id", fromEmail).maybeSingle();
+      if (!conv) {
+        const ins = await db.from("wa_conversations").insert({ org_id: org.id, channel: "email", channel_id: ch.id, wa_id: fromEmail, contact_id: contactId, profile_name: fromName || fromEmail, assigned_to: owner, team_id: ch.team_id, subject }).select("id, unread, contact_id, assigned_to").single();
+        conv = ins.data ?? (await db.from("wa_conversations").select("id, unread, contact_id, assigned_to").eq("channel_id", ch.id).eq("wa_id", fromEmail).maybeSingle()).data;
+      }
+      if (conv) {
+        convId = conv.id;
+        const key = `email:${(mail.messageId || `${fromEmail}:${subject}:${text.length}:${Date.now()}`).slice(0, 300)}`;
+        const { error: mErr } = await db.from("wa_messages").insert({ org_id: org.id, conversation_id: conv.id, direction: "inbound", type: "email", body: text.slice(0, 20000), media: { subject, message_id: mail.messageId || null, attachments: (mail.attachments || []).map((a) => a.filename).filter(Boolean).slice(0, 20) }, wa_message_id: key, status: "received" });
+        if (!mErr) await db.from("wa_conversations").update({ last_inbound_at: now, last_message_at: now, last_preview: `${subject} — ${text}`.slice(0, 140), unread: (conv.unread || 0) + 1, status: "open", subject, contact_id: conv.contact_id ?? contactId, updated_at: now }).eq("id", conv.id);
+      }
+    }
+  }
+
+  const link = convId ? `/app/whatsapp?c=${convId}` : contactId ? `/app/contacts/${contactId}` : leadId ? `/app/leads/${leadId}` : null;
   let recipients: string[] = owner ? [owner] : [];
   if (!recipients.length) {
     const { data: managers } = await db.from("profiles").select("id").eq("org_id", org.id).in("role", ["owner", "admin", "manager"]);

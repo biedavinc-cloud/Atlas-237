@@ -251,20 +251,52 @@ Deno.serve(async (req) => {
         return r.ok && id ? { ok: true, id } : { ok: false, msg: String(((j.error || {}) as Row).message || `HTTP ${r.status}`).slice(0, 300) };
       } finally { clearTimeout(t); }
     };
-    const record = async (conv: Row, out: Row) => {
+    const record = async (conv: Row, out: Row, channel: "whatsapp" | "telegram" | "email" = "whatsapp") => {
       const now = new Date().toISOString();
       await db.from("wa_messages").insert({ org_id: org, conversation_id: conv.id, direction: "outbound", sent_by: u.user!.id, created_at: now, ...out });
       await db.from("wa_conversations").update({ last_message_at: now, last_preview: String(out.body || out.template || "").slice(0, 140), assigned_to: conv.assigned_to ?? u.user!.id, status: "open", updated_at: now }).eq("id", conv.id).eq("org_id", org);
       if (conv.contact_id && out.status !== "failed") {
-        await db.from("activities").insert({ org_id: org, contact_id: conv.contact_id, user_id: u.user!.id, type: "whatsapp", title: out.template ? `Modèle WhatsApp « ${out.template} »` : "WhatsApp envoyé", description: String(out.body || "").slice(0, 4000) || null, status: "completed", completed_at: now, performed_by: "user", metadata: { provider: "whatsapp_cloud", direction: "outbound", wa_message_id: out.wa_message_id ?? null, conversation_id: conv.id } });
+        const title = channel === "telegram" ? "Telegram envoyé" : channel === "email" ? String(((out.media || {}) as Row).subject || "E-mail envoyé") : out.template ? `Modèle WhatsApp « ${out.template} »` : "WhatsApp envoyé";
+        await db.from("activities").insert({ org_id: org, contact_id: conv.contact_id, user_id: u.user!.id, type: channel, title: title.slice(0, 200), description: String(out.body || "").slice(0, 4000) || null, status: "completed", completed_at: now, performed_by: "user", metadata: { provider: channel === "whatsapp" ? "whatsapp_cloud" : channel, direction: "outbound", wa_message_id: out.wa_message_id ?? null, conversation_id: conv.id } });
       }
     };
 
     if (action === "wa_send") {
       const conv = await loadConv(body.conversation_id);
       if (!conv) return json({ ok: false, msg: "Conversation introuvable." }, 404);
-      const text = String(body.text || "").trim().slice(0, 4096);
+      const text = String(body.text || "").trim().slice(0, conv.channel === "email" ? 20000 : 4096);
       if (!text) return json({ ok: false, msg: "Message vide." }, 400);
+      if (conv.channel === "telegram") {
+        const { data: s2 } = await db.from("connector_secrets").select("secret").eq("kind", "telegram").eq("connection_id", String(conv.channel_id)).eq("org_id", org).maybeSingle();
+        const token = String(((s2?.secret || {}) as Row).bot_token || "");
+        if (!token) return json({ ok: false, msg: "Bot Telegram non configuré." });
+        const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 15_000);
+        let r: { ok: boolean; id?: string; msg?: string };
+        try {
+          const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, { method: "POST", signal: ctl.signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chat_id: conv.wa_id, text }) });
+          const j = await res.json().catch(() => ({})) as Row;
+          r = j.ok ? { ok: true, id: `tg:${conv.wa_id}:${((j.result || {}) as Row).message_id}` } : { ok: false, msg: String(j.description || `HTTP ${res.status}`).slice(0, 300) };
+        } catch (e) { r = { ok: false, msg: (e as Error).message }; } finally { clearTimeout(t); }
+        await record(conv, { type: "text", body: text, wa_message_id: r.ok ? r.id : null, status: r.ok ? "sent" : "failed", error: r.ok ? null : r.msg }, "telegram");
+        return json({ ok: r.ok, msg: r.ok ? "Envoyé." : `Telegram a refusé : ${r.msg}` });
+      }
+      if (conv.channel === "email") {
+        // Through integration-action (the org's Resend app, or its white-label domain), as the caller,
+        // with the workspace inbound address as reply-to so the client's answer comes back here.
+        const { data: ch } = await db.from("messaging_channels").select("config").eq("id", String(conv.channel_id)).eq("org_id", org).maybeSingle();
+        const replyTo = String(((ch?.config || {}) as Row).address || "");
+        const subj = String(body.subject || "").trim() || (conv.subject ? (/^re:/i.test(String(conv.subject)) ? String(conv.subject) : `Re: ${conv.subject}`) : "Message");
+        let r: { ok: boolean; msg: string };
+        try {
+          const res = await fetch(`${url}/functions/v1/integration-action`, { method: "POST", headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "send_email", params: { to: conv.wa_id, subject: subj.slice(0, 300), message: text, ...(replyTo ? { reply_to: replyTo } : {}) } }) });
+          const j = await res.json().catch(() => ({})) as Row;
+          r = { ok: Boolean(j.ok), msg: String(j.msg || `HTTP ${res.status}`) };
+        } catch (e) { r = { ok: false, msg: (e as Error).message }; }
+        await record(conv, { type: "email", body: text, media: { subject: subj }, wa_message_id: null, status: r.ok ? "sent" : "failed", error: r.ok ? null : r.msg.slice(0, 300) }, "email");
+        if (r.ok) await db.from("wa_conversations").update({ subject: subj }).eq("id", conv.id);
+        return json({ ok: r.ok, msg: r.ok ? "E-mail envoyé." : `E-mail non envoyé : ${r.msg}` });
+      }
       const open = conv.last_inbound_at && Date.now() - Date.parse(String(conv.last_inbound_at)) < 24 * 3600_000;
       if (!open) return json({ ok: false, window_closed: true, msg: "Plus de 24 h depuis le dernier message du client : WhatsApp n’autorise qu’un modèle approuvé." });
       const { n, token } = await numberCreds(conv.number_id);
@@ -292,6 +324,7 @@ Deno.serve(async (req) => {
     if (action === "wa_send_template") {
       const conv = await loadConv(body.conversation_id);
       if (!conv) return json({ ok: false, msg: "Conversation introuvable." }, 404);
+      if (conv.channel !== "whatsapp") return json({ ok: false, msg: "Les modèles ne concernent que WhatsApp." }, 400);
       const name = String(body.template || ""); const lang = String(body.language || "");
       if (!/^[a-z0-9_]{1,512}$/.test(name) || !/^[a-zA-Z_]{2,10}$/.test(lang)) return json({ ok: false, msg: "Modèle invalide." }, 400);
       const params = (Array.isArray(body.params) ? body.params : []).map((x) => String(x).slice(0, 1000)).slice(0, 20);
@@ -330,6 +363,14 @@ Deno.serve(async (req) => {
       await db.from("wa_conversations").update({ status: st, updated_at: new Date().toISOString() }).eq("id", conv.id);
       return json({ ok: true });
     }
+    if (action === "wa_link_contact") {
+      // link (or unlink) the conversation to a contact the caller can see — needed for Telegram / unknown senders
+      const cid = body.contact_id ? String(body.contact_id) : null;
+      if (cid) { const { data: v } = await userClient.from("contacts_v").select("id").eq("id", cid).maybeSingle(); if (!v) return json({ ok: false, msg: "Fiche introuvable ou hors de votre portefeuille." }, 404); }
+      await db.from("wa_conversations").update({ contact_id: cid, updated_at: new Date().toISOString() }).eq("id", conv.id).eq("org_id", org);
+      await audit("update", "wa_conversation", String(conv.id), String(conv.wa_id), { contact_id: cid });
+      return json({ ok: true });
+    }
     if (action === "wa_assign") {
       const to = body.user_id ? String(body.user_id) : null;
       // an agent can take an unassigned conversation for themselves; reassigning is for leads
@@ -337,7 +378,7 @@ Deno.serve(async (req) => {
       if (to) { const { data: m } = await db.from("profiles").select("id").eq("id", to).eq("org_id", org).maybeSingle(); if (!m) return json({ ok: false, msg: "Membre inconnu." }, 400); }
       await db.from("wa_conversations").update({ assigned_to: to, updated_at: new Date().toISOString() }).eq("id", conv.id);
       await audit("update", "wa_conversation", String(conv.id), String(conv.wa_id), { assigned_to: to });
-      if (to && to !== u.user.id) await db.from("notifications").insert({ org_id: org, user_id: to, type: "info", title: "Conversation WhatsApp assignée", message: String(conv.profile_name || `+${conv.wa_id}`), link: `/app/whatsapp?c=${conv.id}` });
+      if (to && to !== u.user.id) await db.from("notifications").insert({ org_id: org, user_id: to, type: "info", title: `Conversation ${conv.channel === "telegram" ? "Telegram" : conv.channel === "email" ? "e-mail" : "WhatsApp"} assignée`, message: String(conv.profile_name || conv.wa_id), link: `/app/whatsapp?c=${conv.id}` });
       return json({ ok: true });
     }
     return json({ ok: false, msg: "Unknown action" }, 400);
@@ -462,6 +503,51 @@ Deno.serve(async (req) => {
   }
 
   /* ── WhatsApp Cloud API numbers ── */
+  if (action === "tg_save") {
+    // Connect a Telegram bot (token from @BotFather): checked with getMe, webhook set with a secret token.
+    const label = String(body.label || "Telegram").trim().slice(0, 80) || "Telegram";
+    const teamId = body.team_id ? String(body.team_id) : null;
+    if (teamId) { const { data: tm } = await db.from("teams").select("id").eq("id", teamId).eq("org_id", org).maybeSingle(); if (!tm) return json({ ok: false, msg: "Équipe inconnue." }, 400); }
+    let id = body.id ? String(body.id) : "";
+    const { data: cur } = id ? await db.from("connector_secrets").select("secret").eq("kind", "telegram").eq("connection_id", id).eq("org_id", org).maybeSingle() : { data: null };
+    const token = String(body.bot_token || "").trim() || String(((cur?.secret || {}) as Row).bot_token || "");
+    if (!/^\d{5,15}:[A-Za-z0-9_-]{30,60}$/.test(token)) return json({ ok: false, msg: "Jeton de bot invalide (format 123456789:AA…, donné par @BotFather)." }, 400);
+    const me2 = await fetch(`https://api.telegram.org/bot${token}/getMe`).then((r) => r.json()).catch(() => ({})) as Row;
+    if (!me2.ok) return json({ ok: false, msg: `Telegram refuse ce jeton : ${String(me2.description || "inconnu")}` });
+    const bot = (me2.result || {}) as Row;
+    const row = { org_id: org, kind: "telegram", label, team_id: teamId, config: { bot_id: bot.id, bot_username: bot.username }, updated_at: new Date().toISOString() };
+    if (id) {
+      const { data: ex } = await db.from("messaging_channels").select("id").eq("id", id).eq("org_id", org).eq("kind", "telegram").maybeSingle();
+      if (!ex) return json({ ok: false, msg: "Canal introuvable." }, 404);
+      await db.from("messaging_channels").update(row).eq("id", id);
+    } else {
+      const { data: created, error } = await db.from("messaging_channels").insert({ ...row, created_by: u.user.id }).select("id").single();
+      if (error) return json({ ok: false, msg: error.message }, 400);
+      id = created.id;
+    }
+    const secret = Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, "0")).join("");
+    const hook = `${url}/functions/v1/telegram-webhook?c=${id}`;
+    const sw = await fetch(`https://api.telegram.org/bot${token}/setWebhook`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url: hook, secret_token: secret, allowed_updates: ["message", "edited_message"], drop_pending_updates: false }) }).then((r) => r.json()).catch(() => ({})) as Row;
+    await db.from("connector_secrets").upsert({ kind: "telegram", connection_id: id, org_id: org, secret: { bot_token: token, webhook_secret: secret }, updated_at: new Date().toISOString() });
+    await db.from("messaging_channels").update({ status: sw.ok ? "connected" : "error", last_error: sw.ok ? null : String(sw.description || "setWebhook refusé").slice(0, 300) }).eq("id", id);
+    await audit(body.id ? "update" : "create", "telegram_bot", id, `@${bot.username}`);
+    return json({ ok: Boolean(sw.ok), id, msg: sw.ok ? `Bot @${bot.username} connecté : ses messages privés arrivent dans la boîte de réception.` : `Webhook refusé : ${String(sw.description || "")}` });
+  }
+
+  if (action === "tg_delete") {
+    const id = String(body.id || "");
+    const { data: ch } = await db.from("messaging_channels").select("id, label").eq("id", id).eq("org_id", org).eq("kind", "telegram").maybeSingle();
+    if (!ch) return json({ ok: false, msg: "Canal introuvable." }, 404);
+    const { data: s2 } = await db.from("connector_secrets").select("secret").eq("kind", "telegram").eq("connection_id", id).maybeSingle();
+    const token = String(((s2?.secret || {}) as Row).bot_token || "");
+    if (token) await fetch(`https://api.telegram.org/bot${token}/deleteWebhook`, { method: "POST" }).catch(() => undefined);
+    await db.from("connector_secrets").delete().eq("kind", "telegram").eq("connection_id", id);
+    await db.from("messaging_channels").delete().eq("id", id).eq("org_id", org);
+    await audit("delete", "telegram_bot", id, String(ch.label));
+    return json({ ok: true });
+  }
+
   if (action === "wa_save") {
     const phoneNumberId = String(body.phone_number_id || "").trim();
     if (!/^\d{5,25}$/.test(phoneNumberId)) return json({ ok: false, msg: "Phone number ID invalide (chiffres, visible dans Meta > WhatsApp > Configuration de l’API)." }, 400);
