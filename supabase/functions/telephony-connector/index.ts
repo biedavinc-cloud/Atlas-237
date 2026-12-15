@@ -252,14 +252,16 @@ Deno.serve(async (req) => {
         return r.ok && id ? { ok: true, id } : { ok: false, msg: String(((j.error || {}) as Row).message || `HTTP ${r.status}`).slice(0, 300) };
       } finally { clearTimeout(t); }
     };
-    const record = async (conv: Row, out: Row, channel: "whatsapp" | "telegram" | "email" = "whatsapp") => {
+    const record = async (conv: Row, out: Row, channel: "whatsapp" | "telegram" | "email" = "whatsapp"): Promise<string | null> => {
       const now = new Date().toISOString();
       await db.from("wa_messages").insert({ org_id: org, conversation_id: conv.id, direction: "outbound", sent_by: u.user!.id, created_at: now, ...out });
       await db.from("wa_conversations").update({ last_message_at: now, last_preview: String(out.body || out.template || "").slice(0, 140), assigned_to: conv.assigned_to ?? u.user!.id, status: "open", updated_at: now }).eq("id", conv.id).eq("org_id", org);
       if (conv.contact_id && out.status !== "failed") {
         const title = channel === "telegram" ? "Telegram envoyé" : channel === "email" ? String(((out.media || {}) as Row).subject || "E-mail envoyé") : out.template ? `Modèle WhatsApp « ${out.template} »` : "WhatsApp envoyé";
-        await db.from("activities").insert({ org_id: org, contact_id: conv.contact_id, user_id: u.user!.id, type: channel, title: title.slice(0, 200), description: String(out.body || "").slice(0, 4000) || null, status: "completed", completed_at: now, performed_by: "user", metadata: { provider: channel === "whatsapp" ? "whatsapp_cloud" : channel, direction: "outbound", wa_message_id: out.wa_message_id ?? null, conversation_id: conv.id } });
+        const { data: act } = await db.from("activities").insert({ org_id: org, contact_id: conv.contact_id, user_id: u.user!.id, type: channel, title: title.slice(0, 200), description: String(out.body || "").slice(0, 4000) || null, status: "completed", completed_at: now, performed_by: "user", metadata: { provider: channel === "whatsapp" ? "whatsapp_cloud" : channel, direction: "outbound", wa_message_id: out.wa_message_id ?? null, conversation_id: conv.id } }).select("id").maybeSingle();
+        return act?.id ? String(act.id) : null;
       }
+      return null;
     };
 
     if (action === "wa_send") {
@@ -278,8 +280,8 @@ Deno.serve(async (req) => {
           const j = await res.json().catch(() => ({})) as Row;
           r = j.ok ? { ok: true, id: `tg:${conv.wa_id}:${((j.result || {}) as Row).message_id}` } : { ok: false, msg: String(j.description || `HTTP ${res.status}`).slice(0, 300) };
         } catch (e) { r = { ok: false, msg: (e as Error).message }; } finally { clearTimeout(t); }
-        await record(conv, { type: "text", body: text, wa_message_id: r.ok ? r.id : null, status: r.ok ? "sent" : "failed", error: r.ok ? null : r.msg }, "telegram");
-        return json({ ok: r.ok, msg: r.ok ? "Envoyé." : `Telegram a refusé : ${r.msg}` });
+        const activityId = await record(conv, { type: "text", body: text, wa_message_id: r.ok ? r.id : null, status: r.ok ? "sent" : "failed", error: r.ok ? null : r.msg }, "telegram");
+        return json({ ok: r.ok, msg: r.ok ? "Envoyé." : `Telegram a refusé : ${r.msg}`, activity_id: activityId });
       }
       if (conv.channel === "email") {
         // Through integration-action, as the caller: the chosen workspace sender (email_senders, 078) is
@@ -293,17 +295,17 @@ Deno.serve(async (req) => {
           const j = await res.json().catch(() => ({})) as Row;
           r = { ok: Boolean(j.ok), msg: String(j.msg || `HTTP ${res.status}`) };
         } catch (e) { r = { ok: false, msg: (e as Error).message }; }
-        await record(conv, { type: "email", body: text, media: { subject: subj }, wa_message_id: null, status: r.ok ? "sent" : "failed", error: r.ok ? null : r.msg.slice(0, 300) }, "email");
+        const activityId = await record(conv, { type: "email", body: text, media: { subject: subj }, wa_message_id: null, status: r.ok ? "sent" : "failed", error: r.ok ? null : r.msg.slice(0, 300) }, "email");
         if (r.ok) await db.from("wa_conversations").update({ subject: subj }).eq("id", conv.id);
-        return json({ ok: r.ok, msg: r.ok ? "E-mail envoyé." : `E-mail non envoyé : ${r.msg}` });
+        return json({ ok: r.ok, msg: r.ok ? "E-mail envoyé." : `E-mail non envoyé : ${r.msg}`, activity_id: activityId });
       }
       const open = conv.last_inbound_at && Date.now() - Date.parse(String(conv.last_inbound_at)) < 24 * 3600_000;
       if (!open) return json({ ok: false, window_closed: true, msg: "Plus de 24 h depuis le dernier message du client : WhatsApp n’autorise qu’un modèle approuvé." });
       const { n, token } = await numberCreds(conv.number_id);
       if (!n || !token) return json({ ok: false, msg: "Numéro WhatsApp sans jeton d’accès." });
       const r = await graphSend(String(n.phone_number_id), token, { to: conv.wa_id, type: "text", text: { preview_url: true, body: text } });
-      await record(conv, { type: "text", body: text, wa_message_id: r.ok ? r.id : null, status: r.ok ? "sent" : "failed", error: r.ok ? null : r.msg });
-      return json({ ok: r.ok, msg: r.ok ? "Envoyé." : `Meta a refusé : ${r.msg}` });
+      const activityId = await record(conv, { type: "text", body: text, wa_message_id: r.ok ? r.id : null, status: r.ok ? "sent" : "failed", error: r.ok ? null : r.msg });
+      return json({ ok: r.ok, msg: r.ok ? "Envoyé." : `Meta a refusé : ${r.msg}`, activity_id: activityId });
     }
 
     if (action === "wa_templates") {
@@ -334,8 +336,8 @@ Deno.serve(async (req) => {
       if (params.length) tpl.components = [{ type: "body", parameters: params.map((text) => ({ type: "text", text })) }];
       const r = await graphSend(String(n.phone_number_id), token, { to: conv.wa_id, type: "template", template: tpl });
       const shown = String(body.preview || "").slice(0, 4096) || null;
-      await record(conv, { type: "template", template: name, body: shown, wa_message_id: r.ok ? r.id : null, status: r.ok ? "sent" : "failed", error: r.ok ? null : r.msg });
-      return json({ ok: r.ok, msg: r.ok ? "Modèle envoyé." : `Meta a refusé : ${r.msg}` });
+      const activityId = await record(conv, { type: "template", template: name, body: shown, wa_message_id: r.ok ? r.id : null, status: r.ok ? "sent" : "failed", error: r.ok ? null : r.msg });
+      return json({ ok: r.ok, msg: r.ok ? "Modèle envoyé." : `Meta a refusé : ${r.msg}`, activity_id: activityId });
     }
 
     if (action === "wa_start") {

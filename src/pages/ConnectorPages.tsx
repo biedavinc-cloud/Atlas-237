@@ -5,6 +5,7 @@ import {
   Headset, Users, ArrowDownLeft, CircleDot, Info, Settings2, Webhook,
 } from 'lucide-react';
 import { useEmailSenders, senderLabel } from '@/components/EmailSenders';
+import { useEmailTemplates, resetEmailTemplatesCache, TEMPLATE_VARIABLES, type EmailTemplate } from '@/components/EmailTemplates';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/context/AuthContext';
 import { PageHeader, Badge, StatCard } from '@/components/ui';
@@ -921,6 +922,79 @@ function EmailChannelCard({ fr, canManage, mail }: { fr: boolean; canManage: boo
   );
 }
 
+/** Workspace e-mail templates (079): owner, admin and manager write them; everyone uses them when writing. */
+function EmailTemplatesCard({ fr }: { fr: boolean }) {
+  const { profile } = useAuth();
+  const canWrite = ['owner', 'admin', 'manager'].includes(String(profile?.role || ''));
+  const [reload, setReload] = useState(0);
+  const templates = useEmailTemplates(reload);
+  const [form, setForm] = useState<{ id?: string; name: string; subject: string; body: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; msg: string } | null>(null);
+  async function save() {
+    if (!form) return;
+    setBusy(true); setMsg(null);
+    const row = { name: form.name.trim(), subject: form.subject.trim(), body: form.body, updated_at: new Date().toISOString() };
+    const { error } = form.id ? await supabase.from('email_templates').update(row).eq('id', form.id) : await supabase.from('email_templates').insert(row);
+    setBusy(false);
+    if (error) { setMsg({ ok: false, msg: error.message }); return; }
+    resetEmailTemplatesCache(); setForm(null); setReload((n) => n + 1);
+    setMsg({ ok: true, msg: fr ? 'Modèle enregistré.' : 'Template saved.' });
+  }
+  async function del(t: EmailTemplate) {
+    if (!window.confirm(fr ? `Supprimer le modèle « ${t.name} » ?` : `Delete the template “${t.name}”?`)) return;
+    const { error } = await supabase.from('email_templates').delete().eq('id', t.id);
+    if (error) { setMsg({ ok: false, msg: error.message }); return; }
+    resetEmailTemplatesCache(); setReload((n) => n + 1);
+  }
+  const insertVar = (k: string) => form && setForm({ ...form, body: `${form.body}{{${k}}}` });
+  return (
+    <div className="card space-y-3 p-5 text-sm text-ink-600">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p className="font-semibold text-ink-900">{fr ? 'Modèles d’e-mail' : 'E-mail templates'}</p>
+          <p className="mt-1">{fr ? 'Proposés dans « Utiliser un modèle… » quand on écrit à un client ; les variables sont remplacées par ses informations.' : 'Offered under “Use a template…” when writing to a client; variables are replaced with their details.'}</p>
+        </div>
+        {canWrite && <button className="btn-secondary btn-sm" onClick={() => { setMsg(null); setForm({ name: '', subject: '', body: '' }); }}><Plus size={14} /> {fr ? 'Nouveau modèle' : 'New template'}</button>}
+      </div>
+      {templates === null ? <Loading /> : templates.length === 0 ? <p className="text-ink-500">{fr ? 'Aucun modèle pour l’instant.' : 'No template yet.'}</p> : (
+        <ul className="divide-y divide-ink-100 rounded-lg border border-ink-100">
+          {templates.map((t) => (
+            <li key={t.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+              <span className="min-w-0"><span className="font-medium text-ink-900">{t.name}</span>{t.subject && <span className="ms-2 text-ink-500">{t.subject}</span>}</span>
+              {canWrite && (
+                <span className="flex gap-1">
+                  <button className="btn-secondary btn-sm" onClick={() => { setMsg(null); setForm({ id: t.id, name: t.name, subject: t.subject, body: t.body }); }}><Settings2 size={13} /> {fr ? 'Modifier' : 'Edit'}</button>
+                  <button className="btn-icon hover:text-error-600" aria-label={fr ? 'Supprimer' : 'Delete'} onClick={() => del(t)}><Trash2 size={13} /></button>
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {msg && !form && <Result r={msg} />}
+      {form && (
+        <Modal open onClose={() => setForm(null)} size="lg" title={form.id ? (fr ? 'Modifier le modèle' : 'Edit the template') : (fr ? 'Nouveau modèle d’e-mail' : 'New e-mail template')}>
+          <div className="space-y-3">
+            <label className="block text-sm font-medium text-ink-700">{fr ? 'Nom (visible par l’équipe)' : 'Name (seen by the team)'}<input className="input mt-1" value={form.name} maxLength={120} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder={fr ? 'Bienvenue nouveau client' : 'Welcome new client'} /></label>
+            <label className="block text-sm font-medium text-ink-700">{fr ? 'Objet' : 'Subject'}<input className="input mt-1" value={form.subject} maxLength={300} onChange={(e) => setForm({ ...form, subject: e.target.value })} placeholder={fr ? 'Bienvenue {{first_name}}' : 'Welcome {{first_name}}'} /></label>
+            <label className="block text-sm font-medium text-ink-700">Message<textarea className="input mt-1 min-h-[180px]" value={form.body} maxLength={20000} onChange={(e) => setForm({ ...form, body: e.target.value })} placeholder={fr ? 'Bonjour {{first_name}},\n\n…\n\n{{agent_name}}' : 'Hello {{first_name}},\n\n…\n\n{{agent_name}}'} /></label>
+            <div>
+              <p className="mb-1 text-xs text-ink-500">{fr ? 'Ajouter une variable :' : 'Add a variable:'}</p>
+              <div className="flex flex-wrap gap-1.5">{TEMPLATE_VARIABLES.map((v) => <button key={v.key} type="button" className="rounded-full bg-ink-50 px-2.5 py-1 text-xs text-ink-700 ring-1 ring-inset ring-ink-200 hover:bg-ink-100" onClick={() => insertVar(v.key)} title={`{{${v.key}}}`}>{fr ? v.fr : v.en}</button>)}</div>
+            </div>
+            {msg && <Result r={msg} />}
+            <div className="flex justify-end gap-2">
+              <button className="btn-secondary btn-sm" onClick={() => setForm(null)}>{fr ? 'Annuler' : 'Cancel'}</button>
+              <button className="btn-primary btn-sm" disabled={busy || !form.name.trim() || !form.body.trim()} onClick={save}>{busy && <Loader2 size={14} className="animate-spin" />}{fr ? 'Enregistrer' : 'Save'}</button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
 function OtherChannels({ fr, canManage, teams }: { fr: boolean; canManage: boolean; teams: { id: string; name: string }[] }) {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [form, setForm] = useState<{ id?: string; label: string; team_id: string; bot_token: string } | null>(null);
@@ -976,6 +1050,7 @@ function OtherChannels({ fr, canManage, teams }: { fr: boolean; canManage: boole
       {msg && !form && <Result r={msg} />}
       <h2 className="pt-2 text-lg font-bold text-ink-900">E-mail</h2>
       <EmailChannelCard fr={fr} canManage={canManage} mail={mail} />
+      <EmailTemplatesCard fr={fr} />
       {form && (
         <Modal open onClose={() => setForm(null)} title={form.id ? (fr ? 'Bot Telegram' : 'Telegram bot') : (fr ? 'Connecter un bot Telegram' : 'Connect a Telegram bot')} description={fr ? 'Le jeton est vérifié auprès de Telegram (getMe) puis Atlas enregistre son webhook avec un secret. Il n’est jamais réaffiché.' : 'The token is checked with Telegram (getMe), then Atlas sets its webhook with a secret. It is never shown again.'}>
           <div className="space-y-3">

@@ -47,6 +47,9 @@ export interface Profile {
 }
 
 export interface Contact {
+  /** Status after the latest exchange (079), a key of the workspace's status list. */
+  last_outcome?: string | null;
+  last_outcome_at?: string | null;
   id: string;
   org_id: string;
   first_name: string;
@@ -99,6 +102,8 @@ export interface Company {
 }
 
 export interface Lead {
+  last_outcome?: string | null;
+  last_outcome_at?: string | null;
   id: string;
   org_id: string;
   first_name: string;

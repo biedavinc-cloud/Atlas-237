@@ -135,7 +135,7 @@ and individual pages. Tables expected: contacts, companies, leads, deals, pipeli
 activities, products, quotes, orders, invoices, payments, campaigns, tickets, ai_agents,
 ai_tasks, approvals, workflows, ai_memory, knowledge_documents, integrations, api_keys,
 webhooks, notifications, audit_logs, profiles, organizations. SQL migrations are at
-`supabase/migrations/` (latest: `078_email_senders`; 064–069 file versions match the live `schema_migrations`, 070–076 were applied live with their own versions).
+`supabase/migrations/` (latest: `079_outcomes_and_email_templates`; 064–069 file versions match the live `schema_migrations`, 070–076 were applied live with their own versions).
 - Whenever you add or edit a `ListPage` `formFields` array, or a direct
   `supabase.from(table).insert({...})` / `.update({...})` call anywhere else,
   double-check every key against the table's real columns in
@@ -1651,5 +1651,22 @@ or inline `lang === 'fr' ? '...' : '...'` ternaries. Key files verified:
   on the customer's zone and set `email_senders.inbound_routed = true` (platform only —
   `email-inbound` maps a non-inbound-domain recipient ONLY through that flag). The public
   review page shows only the workspace name/logo.
+- **Status after every exchange + e-mail templates (079)**: the workspace status list (071,
+  `workspace_settings.call_dispositions`) now covers calls, e-mails, WhatsApp, SMS, Telegram,
+  meetings and notes; an entry may have `scope` 'call' | 'message' (`appliesTo`,
+  `suggestDispositions` in src/lib/dispositionsData.ts mirror the SQL check).
+  `log_interaction_outcome(p_disposition, p_kind, p_activity_id | p_contact_id/p_lead_id, …)`
+  stores it on the activity and sets `contacts/leads.last_outcome(_at/_by)` through
+  `set_record_outcome()` only (trigger `guard_last_outcome` ignores direct writes);
+  `log_call_outcome()` now wraps it. `contacts_v` / `leads_v` expose the three columns
+  (appended at the end). `OutcomeModal` (CallOutcome.tsx) opens after QuickEmail /
+  QuickMessage / QuickCall, a timeline entry (or marking one done), an inbox send
+  (`wa_send` / `wa_send_template` return `activity_id`) and click-to-call; with
+  `workspace_settings.require_outcome` (default on, toggle in Workspace) it cannot be
+  dismissed without a status. "Dernier statut" column on Contacts and Leads, badge on the
+  record header. `email_templates` (RLS: members read, owner/admin/manager write) with
+  `{{first_name}}`-style variables (`fillTemplate`, `TEMPLATE_VARIABLES` in
+  src/components/EmailTemplates.tsx); managed on the channels page, picked in
+  QuickEmailButton and the inbox e-mail composer.
 - **Trading sync**: `sync_due` also retries API connections in `error` every 30 min
   (one broker timeout used to stop the sync for good); Fintex GETs retry once.

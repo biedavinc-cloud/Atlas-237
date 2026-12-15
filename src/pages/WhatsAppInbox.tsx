@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Check, CheckCheck, Clock, Loader2, MessageCircle, Search, Send, UserPlus, XCircle, AlertCircle, FileText, RotateCcw, Mail, Link2 } from 'lucide-react';
 import { useEmailSenders, SenderSelect } from '@/components/EmailSenders';
+import { TemplatePicker, fillTemplate, useTemplateVars } from '@/components/EmailTemplates';
+import { OutcomeModal } from '@/components/CallOutcome';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/context/AuthContext';
 import { callFunction } from '@/lib/functions';
@@ -155,6 +157,8 @@ function Thread({ conv, people, lead, onBack, onChanged, numberLabel }: { conv: 
   const [subject, setSubject] = useState('');
   const senders = useEmailSenders();
   const [senderId, setSenderId] = useState('');
+  const [outcomeFor, setOutcomeFor] = useState<string | null>(null);
+  const vars = useTemplateVars({ name: conv.profile_name });
   const [linking, setLinking] = useState(false);
   const left = conv.last_inbound_at ? WINDOW - (Date.now() - Date.parse(conv.last_inbound_at)) : 0;
 
@@ -172,10 +176,11 @@ function Thread({ conv, people, lead, onBack, onChanged, numberLabel }: { conv: 
   async function send() {
     if (!text.trim()) return;
     setBusy(true); setErr(null);
-    const r = await callFunction<{ window_closed?: boolean }>('telephony-connector', { action: 'wa_send', conversation_id: conv.id, text, ...(conv.channel === 'email' && subject.trim() ? { subject: subject.trim() } : {}), ...(conv.channel === 'email' && senderId ? { sender_id: senderId } : {}) });
+    const r = await callFunction<{ window_closed?: boolean; activity_id?: string | null }>('telephony-connector', { action: 'wa_send', conversation_id: conv.id, text, ...(conv.channel === 'email' && subject.trim() ? { subject: subject.trim() } : {}), ...(conv.channel === 'email' && senderId ? { sender_id: senderId } : {}) });
     setBusy(false);
     if (!r.ok) { setErr(r.msg || 'Erreur'); if (r.window_closed) setTplOpen(true); return; }
     setText(''); setSubject(''); load(); onChanged();
+    if (r.activity_id) setOutcomeFor(r.activity_id);
   }
   async function act(action: string, extra: Record<string, unknown> = {}) {
     setErr(null);
@@ -229,7 +234,7 @@ function Thread({ conv, people, lead, onBack, onChanged, numberLabel }: { conv: 
       </div>
       <footer className="border-t border-ink-100 p-3">
         {wa && <p className={`mb-2 flex items-center gap-1.5 text-xs ${windowOpen ? 'text-success-700' : 'text-warning-700'}`}><Clock size={12} />{windowOpen ? (fr ? `Fenêtre de 24 h ouverte encore ${Math.max(1, Math.floor(left / 3600_000))} h` : `24 h window open for ${Math.max(1, Math.floor(left / 3600_000))} more h`) : (fr ? 'Fenêtre de 24 h fermée : seul un modèle approuvé peut être envoyé.' : '24 h window closed: only an approved template can be sent.')}</p>}
-        {conv.channel === 'email' && <SenderSelect senders={senders} value={senderId} onChange={setSenderId} fr={fr} className="mb-2" />}
+        {conv.channel === 'email' && <div className="mb-2 flex flex-wrap gap-2"><SenderSelect senders={senders} value={senderId} onChange={setSenderId} fr={fr} /><TemplatePicker fr={fr} onPick={(t) => { if (t.subject) setSubject(fillTemplate(t.subject, vars)); setText(fillTemplate(t.body, vars)); }} /></div>}
         {conv.channel === 'email' && <input className="input mb-2 h-9 text-sm" value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={300} placeholder={conv.subject ? `${fr ? 'Objet' : 'Subject'} : ${/^re:/i.test(conv.subject) ? conv.subject : `Re: ${conv.subject}`}` : (fr ? 'Objet' : 'Subject')} aria-label={fr ? 'Objet' : 'Subject'} />}
         {err && <p className="mb-2 rounded-lg bg-error-50 px-3 py-2 text-xs text-error-700">{err}</p>}
         <div className="flex items-end gap-2">
@@ -241,12 +246,13 @@ function Thread({ conv, people, lead, onBack, onChanged, numberLabel }: { conv: 
         </div>
       </footer>
       {linking && <LinkContactModal onClose={() => setLinking(false)} onPick={async (id) => { setLinking(false); await act('wa_link_contact', { contact_id: id }); }} />}
-      {tplOpen && <TemplateModal conv={conv} onClose={() => setTplOpen(false)} onSent={() => { setTplOpen(false); load(); onChanged(); }} />}
+      {tplOpen && <TemplateModal conv={conv} onClose={() => setTplOpen(false)} onSent={(id) => { setTplOpen(false); load(); onChanged(); if (id) setOutcomeFor(id); }} />}
+      {outcomeFor && <OutcomeModal kind={conv.channel} activityId={outcomeFor} onClose={() => setOutcomeFor(null)} />}
     </>
   );
 }
 
-function TemplateModal({ conv, onClose, onSent }: { conv: Conv; onClose: () => void; onSent: () => void }) {
+function TemplateModal({ conv, onClose, onSent }: { conv: Conv; onClose: () => void; onSent: (activityId?: string | null) => void }) {
   const { language } = useAuth();
   const fr = language === 'fr';
   const [tpls, setTpls] = useState<Tpl[] | null>(null);
@@ -261,10 +267,10 @@ function TemplateModal({ conv, onClose, onSent }: { conv: Conv; onClose: () => v
   async function send() {
     if (!pick) return;
     setBusy(true); setMsg(null);
-    const r = await callFunction('telephony-connector', { action: 'wa_send_template', conversation_id: conv.id, template: pick.name, language: pick.language, params: vals.slice(0, pick.params), preview: previewText });
+    const r = await callFunction<{ activity_id?: string | null }>('telephony-connector', { action: 'wa_send_template', conversation_id: conv.id, template: pick.name, language: pick.language, params: vals.slice(0, pick.params), preview: previewText });
     setBusy(false);
     if (!r.ok) { setMsg(r.msg || 'Erreur'); return; }
-    onSent();
+    onSent(r.activity_id);
   }
   return (
     <Modal open onClose={onClose} title={fr ? 'Envoyer un modèle approuvé' : 'Send an approved template'} description={fr ? 'Modèles approuvés par Meta pour ce compte WhatsApp Business.' : 'Templates approved by Meta for this WhatsApp Business account.'}>

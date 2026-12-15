@@ -5,6 +5,8 @@ import { useConnectedProviders, callIntegrationAction } from '@/lib/integrations
 import { useEmailSenders, SenderSelect } from '@/components/EmailSenders';
 import { useAuth } from '@/context/AuthContext';
 import { logActivity, type ActivityTarget } from '@/lib/activityLog';
+import { TemplatePicker, fillTemplate, useTemplateVars } from '@/components/EmailTemplates';
+import { OutcomeModal } from '@/components/CallOutcome';
 
 interface QuickEmailButtonProps {
   to?: string | null;
@@ -33,6 +35,8 @@ export function QuickEmailButton({ to, name, subject = '', message = '', target,
   const [sending, setSending] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; msg: string } | null>(null);
   const senders = useEmailSenders();
+  const vars = useTemplateVars({ name });
+  const [outcomeFor, setOutcomeFor] = useState<string | null>(null);
   const [senderId, setSenderId] = useState('');
   const text = label || 'Email';
 
@@ -56,11 +60,14 @@ export function QuickEmailButton({ to, name, subject = '', message = '', target,
       ...(record ? { _record: record } : {}),
       ...(senderId ? { sender_id: senderId } : {}),
     });
+    let actId: string | null = null;
     if (res.ok && target) {
-      await logActivity(target, 'email', form.subject.trim(), `${fr ? 'Envoyé à' : 'Sent to'} ${form.to.trim()}\n\n${form.message}`);
+      actId = await logActivity(target, 'email', form.subject.trim(), `${fr ? 'Envoyé à' : 'Sent to'} ${form.to.trim()}\n\n${form.message}`);
     }
     setResult(res.ok ? { ok: true, msg: fr ? 'Email envoyé.' : 'Email sent.' } : res);
     setSending(false);
+    // A status after every exchange with a client (contact / lead).
+    if (res.ok && actId && target && (target.fk === 'contact_id' || target.fk === 'lead_id')) { setOpen(false); setOutcomeFor(actId); }
   }
 
   return (
@@ -79,6 +86,7 @@ export function QuickEmailButton({ to, name, subject = '', message = '', target,
             {masked && <p className="mt-1 text-xs text-ink-500">{fr ? 'Adresse masquée : Atlas l’envoie sans vous la montrer.' : 'Hidden address: Atlas sends it without showing it to you.'}</p>}
           </div>
           <SenderSelect senders={senders} value={senderId} onChange={setSenderId} fr={fr} />
+          <TemplatePicker fr={fr} onPick={(t) => setForm((f) => ({ ...f, subject: fillTemplate(t.subject, vars) || f.subject, message: fillTemplate(t.body, vars) }))} />
           <div>
             <label className="label">{fr ? 'Objet' : 'Subject'}</label>
             <input className="input" value={form.subject} onChange={e => setForm({ ...form, subject: e.target.value })} />
@@ -102,6 +110,7 @@ export function QuickEmailButton({ to, name, subject = '', message = '', target,
           </div>
         </div>
       </Modal>
+      {outcomeFor && <OutcomeModal kind="email" activityId={outcomeFor} onClose={() => setOutcomeFor(null)} />}
     </>
   );
 }

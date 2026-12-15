@@ -4,6 +4,7 @@ import { Modal } from '@/components/Modal';
 import { useConnectedProviders, callIntegrationAction } from '@/lib/integrations';
 import { useAuth } from '@/context/AuthContext';
 import { logActivity } from '@/lib/activityLog';
+import { OutcomeModal } from '@/components/CallOutcome';
 
 interface QuickMessageButtonProps {
   /** Recipient's phone number (E.164-ish, digits with optional +). Falls back to whatsapp field if phone is empty. */
@@ -32,6 +33,7 @@ export function QuickMessageButton({ phone, name, record }: QuickMessageButtonPr
   const [message, setMessage] = useState('');
   const [sending, setSending] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; msg: string } | null>(null);
+  const [outcome, setOutcome] = useState<{ id: string; kind: 'whatsapp' | 'sms' } | null>(null);
 
   const hasWhatsapp = connected.has('whatsapp');
   const hasTwilio = connected.has('twilio');
@@ -51,8 +53,10 @@ export function QuickMessageButton({ phone, name, record }: QuickMessageButtonPr
     if (res.ok) {
       // the message appears on the record's timeline (and the trader's WhatsApp tab)
       if (record) {
-        await logActivity({ fk: record.table === 'contacts' ? 'contact_id' : 'lead_id', id: record.id }, channel === 'whatsapp' ? 'whatsapp' : 'sms',
-          `${channel === 'whatsapp' ? 'WhatsApp' : 'SMS'} ${lang === 'fr' ? 'envoyé' : 'sent'}`, message.trim(), { channel }).catch(() => undefined);
+        const kind = channel === 'whatsapp' ? 'whatsapp' : 'sms';
+        const id = await logActivity({ fk: record.table === 'contacts' ? 'contact_id' : 'lead_id', id: record.id }, kind,
+          `${channel === 'whatsapp' ? 'WhatsApp' : 'SMS'} ${lang === 'fr' ? 'envoyé' : 'sent'}`, message.trim(), { channel }).catch(() => null);
+        if (id) { setOpen(false); setOutcome({ id, kind }); }
       }
       setMessage('');
     }
@@ -98,6 +102,7 @@ export function QuickMessageButton({ phone, name, record }: QuickMessageButtonPr
           </div>
         </div>
       </Modal>
+      {outcome && <OutcomeModal kind={outcome.kind} activityId={outcome.id} onClose={() => setOutcome(null)} />}
     </>
   );
 }

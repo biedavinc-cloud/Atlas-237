@@ -16,7 +16,7 @@ import { leadFields, contactFields } from '@/lib/entityFields';
 import { readTable } from '@/lib/pii';
 import { loadPublicConfig, publicKey } from '@/lib/platformConfig';
 import { formatAmount } from '@/lib/i18n-countries';
-import { useDispositions, resetDispositionsCache } from '@/components/CallOutcome';
+import { useDispositions, resetDispositionsCache, useRequireOutcome } from '@/components/CallOutcome';
 import type { Disposition } from '@/lib/dispositionsData';
 import {
   INDUSTRY_PRESETS, ROLE_LABELS, useWorkspaceSettings, useCustomFormFields, canManageTeam, canSupervise,
@@ -103,9 +103,18 @@ function BrokerageRulesCard({ canEdit }: { canEdit: boolean }) {
 
 /** Call results the agents pick after each call (migration 071). Empty list = the default one. */
 function DispositionsCard({ canEdit }: { canEdit: boolean }) {
-  const { language } = useAuth();
+  const { language, refreshOrg } = useAuth();
   const fr = language === 'fr';
   const current = useDispositions();
+  const required = useRequireOutcome();
+  const [reqBusy, setReqBusy] = useState(false);
+  async function toggleRequired(next: boolean) {
+    setReqBusy(true); setMsg(null);
+    const { error } = await supabase.rpc('update_workspace_settings', { p_settings: { require_outcome: next } });
+    if (!error) await refreshOrg();
+    setReqBusy(false);
+    if (error) setMsg({ ok: false, t: error.message });
+  }
   const [rows, setRows] = useState<Disposition[] | null>(null);
   const list = rows ?? current;
   const [busy, setBusy] = useState(false);
@@ -119,20 +128,25 @@ function DispositionsCard({ canEdit }: { canEdit: boolean }) {
     if (error) { setMsg({ ok: false, t: error.message }); return; }
     resetDispositionsCache();
     setRows((data as Disposition[]) || null);
-    setMsg({ ok: true, t: fr ? 'Résultats d’appel enregistrés.' : 'Call results saved.' });
+    setMsg({ ok: true, t: fr ? 'Statuts enregistrés.' : 'Statuses saved.' });
   }
   return (
     <section className="card p-5">
-      <h2 className="card-title">{fr ? 'Résultats d’appel' : 'Call results'}</h2>
-      <p className="mt-1 text-sm text-ink-500">{fr ? 'Ce que l’agent choisit après chaque appel. « Rappel » propose une tâche de rappel, « Ne plus appeler » marque la fiche. Un code déjà utilisé reste lisible dans l’historique.' : 'What the agent picks after each call. “Call-back” suggests a call-back task, “Do not call” flags the record. A code already used stays readable in history.'}</p>
+      <h2 className="card-title">{fr ? 'Statuts après chaque échange' : 'Status after each exchange'}</h2>
+      <p className="mt-1 text-sm text-ink-500">{fr ? 'Ce que l’agent choisit après un appel, un e-mail, un message, un rendez-vous ou une note. Le statut choisi devient le statut actuel du client. « Pour » limite un statut aux appels ou aux messages écrits ; « Relance » propose une tâche ; « Ne plus contacter » marque la fiche. Un code déjà utilisé reste lisible dans l’historique.' : 'What the agent picks after a call, an e-mail, a message, a meeting or a note. The chosen status becomes the client’s current status. “For” limits a status to calls or written messages; “Follow-up” suggests a task; “Do not contact” flags the record. A code already used stays readable in history.'}</p>
+      <label className="mt-3 flex items-start gap-2 text-sm text-ink-700">
+        <input type="checkbox" className="mt-0.5" disabled={!canEdit || reqBusy} checked={required} onChange={(e) => toggleRequired(e.target.checked)} />
+        <span>{fr ? 'Statut obligatoire : après chaque échange enregistré dans Atlas, l’agent ne peut pas continuer sans choisir un statut.' : 'Status required: after each exchange recorded in Atlas, the agent cannot continue without choosing a status.'}</span>
+      </label>
       <div className="mt-4 overflow-x-auto">
-        <table className="w-full min-w-[560px] text-sm">
-          <thead><tr className="text-start text-xs text-ink-500"><th className="pb-2 text-start font-medium">{fr ? 'Libellé (FR)' : 'Label (FR)'}</th><th className="pb-2 text-start font-medium">{fr ? 'Libellé (EN)' : 'Label (EN)'}</th><th className="pb-2 text-start font-medium">{fr ? 'Type' : 'Type'}</th><th className="pb-2 font-medium">{fr ? 'Rappel' : 'Call-back'}</th><th className="pb-2 font-medium">{fr ? 'Ne plus appeler' : 'Do not call'}</th><th className="pb-2" /></tr></thead>
+        <table className="w-full min-w-[720px] text-sm">
+          <thead><tr className="text-start text-xs text-ink-500"><th className="pb-2 text-start font-medium">{fr ? 'Libellé (FR)' : 'Label (FR)'}</th><th className="pb-2 text-start font-medium">{fr ? 'Libellé (EN)' : 'Label (EN)'}</th><th className="pb-2 text-start font-medium">{fr ? 'Type' : 'Type'}</th><th className="pb-2 text-start font-medium">{fr ? 'Pour' : 'For'}</th><th className="pb-2 font-medium">{fr ? 'Relance' : 'Follow-up'}</th><th className="pb-2 font-medium">{fr ? 'Ne plus contacter' : 'Do not contact'}</th><th className="pb-2" /></tr></thead>
           <tbody>{list.map((d, i) => (
             <tr key={`${d.key}-${i}`} className="border-t border-ink-50">
               <td className="py-1.5 pe-2"><input className="input h-8 text-sm" disabled={!canEdit} value={d.fr} maxLength={60} onChange={(e) => set(i, { fr: e.target.value })} aria-label={fr ? 'Libellé français' : 'French label'} /></td>
               <td className="py-1.5 pe-2"><input className="input h-8 text-sm" disabled={!canEdit} value={d.en} maxLength={60} onChange={(e) => set(i, { en: e.target.value })} aria-label={fr ? 'Libellé anglais' : 'English label'} /></td>
               <td className="py-1.5 pe-2"><select className="input h-8 text-sm" disabled={!canEdit} value={d.kind} onChange={(e) => set(i, { kind: e.target.value as Disposition['kind'] })} aria-label="Type"><option value="positive">{fr ? 'Positif' : 'Positive'}</option><option value="neutral">{fr ? 'Neutre' : 'Neutral'}</option><option value="negative">{fr ? 'Négatif' : 'Negative'}</option></select></td>
+              <td className="py-1.5 pe-2"><select className="input h-8 text-sm" disabled={!canEdit} value={d.scope || ''} onChange={(e) => set(i, { scope: (e.target.value || undefined) as Disposition['scope'] })} aria-label={fr ? 'Pour' : 'For'}><option value="">{fr ? 'Tous les échanges' : 'Every exchange'}</option><option value="call">{fr ? 'Appels' : 'Calls'}</option><option value="message">{fr ? 'Messages écrits' : 'Written messages'}</option></select></td>
               <td className="py-1.5 text-center"><input type="checkbox" disabled={!canEdit} checked={Boolean(d.callback)} onChange={(e) => set(i, { callback: e.target.checked })} aria-label={fr ? 'Proposer un rappel' : 'Suggest a call-back'} /></td>
               <td className="py-1.5 text-center"><input type="checkbox" disabled={!canEdit} checked={Boolean(d.dnc)} onChange={(e) => set(i, { dnc: e.target.checked })} aria-label={fr ? 'Marquer ne plus appeler' : 'Flag do not call'} /></td>
               <td className="py-1.5 text-end">{canEdit && <button className="btn-icon h-8 w-8" onClick={() => setRows(list.filter((_, j) => j !== i))} aria-label={fr ? 'Supprimer' : 'Remove'}><Trash2 size={14} /></button>}</td>

@@ -338,7 +338,7 @@ function rpc(name: string, args?: Record<string, unknown>): Promise<{ data: unkn
     const saved = (org?.workspace_settings as Record<string, unknown> | undefined)?.call_dispositions;
     return Promise.resolve({ data: Array.isArray(saved) && saved.length ? saved : DEFAULT_DISPOSITIONS, error: null });
   }
-  if (name === 'log_call_outcome') {
+  if (name === 'log_call_outcome' || name === 'log_interaction_outcome') {
     // Same effect as the SQL function, on the in-memory tables (fictional data only).
     const now = new Date().toISOString();
     const disp = DEFAULT_DISPOSITIONS.find((d) => d.key === args?.p_disposition) || DEFAULT_DISPOSITIONS[0];
@@ -346,11 +346,15 @@ function rpc(name: string, args?: Record<string, unknown>): Promise<{ data: unkn
     let id = args?.p_activity_id as string | undefined;
     const acts = tableRows('activities') as Record<string, unknown>[];
     const existing = id ? acts.find((a) => a.id === id) : undefined;
-    if (existing) { existing.metadata = { ...((existing.metadata as object) || {}), ...meta }; existing.title = `${existing.title || 'Appel'} · ${disp.fr}`; }
+    const kind = String(args?.p_kind || 'call');
+    let contactId = (args?.p_contact_id as string) ?? null, leadId = (args?.p_lead_id as string) ?? null;
+    if (existing) { existing.metadata = { ...((existing.metadata as object) || {}), ...meta }; existing.title = `${existing.title || 'Appel'} · ${disp.fr}`; contactId = (existing.contact_id as string) ?? null; leadId = (existing.lead_id as string) ?? null; }
     else {
       id = uuid();
-      acts.unshift({ id, org_id: DEMO_ORG_ID, contact_id: args?.p_contact_id ?? null, lead_id: args?.p_lead_id ?? null, user_id: DEMO_USER_ID, type: 'call', title: `Appel · ${disp.fr}`, description: args?.p_note || null, status: 'completed', completed_at: now, created_at: now, metadata: meta });
+      acts.unshift({ id, org_id: DEMO_ORG_ID, contact_id: contactId, lead_id: leadId, user_id: DEMO_USER_ID, type: kind, title: `${kind === 'call' ? 'Appel' : kind} · ${disp.fr}`, description: args?.p_note || null, status: 'completed', completed_at: now, created_at: now, metadata: meta });
     }
+    const rec = contactId ? (tableRows('contacts') as Record<string, unknown>[]).find((r) => r.id === contactId) : leadId ? (tableRows('leads') as Record<string, unknown>[]).find((r) => r.id === leadId) : undefined;
+    if (rec) { rec.last_outcome = disp.key; rec.last_outcome_at = now; }
     if (args?.p_callback_at) tableRows('tasks').unshift({ id: uuid(), org_id: DEMO_ORG_ID, title: `Rappeler (${disp.fr})`, priority: 'high', status: 'pending', assignee_id: DEMO_USER_ID, due_date: args.p_callback_at, related_type: args?.p_contact_id ? 'contact' : 'lead', related_id: args?.p_contact_id ?? args?.p_lead_id, tags: ['callback'], created_at: now });
     persist();
     return Promise.resolve({ data: id, error: null });

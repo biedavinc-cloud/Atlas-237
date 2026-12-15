@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Users, Building2, UserPlus, Handshake, Activity, Calendar, ListChecks, Check, RotateCcw, KanbanSquare, List, Shuffle } from 'lucide-react';
 import { ListPage, type FormField } from '@/components/ListPage';
 import { useAuth } from '@/context/AuthContext';
+import { DispositionBadge } from '@/components/CallOutcome';
 import { supabase } from '@/lib/supabase';
 import { t, tStatus } from '@/lib/i18n';
 import { Badge, PageHeader } from '@/components/ui';
@@ -31,6 +32,7 @@ export function ContactsPage() {
         { key: 'email', label: t('common.email', language), render: (r) => r.email || '—' },
         { key: 'phone', label: t('common.phone', language), render: (r) => r.phone || '—' },
         { key: 'status', label: t('common.status', language), render: (r) => <Badge variant={r.status === 'active' ? 'success' : 'neutral'}>{tStatus(r.status, language)}</Badge> },
+        { key: 'last_outcome', label: language === 'fr' ? 'Dernier statut' : 'Last status', render: (r) => r.last_outcome ? <DispositionBadge value={r.last_outcome} fr={language === 'fr'} /> : <span className="text-ink-400">—</span> },
         { key: 'lead_score', label: t('list.leadScore', language), render: (r) => <span className="font-semibold tabular">{r.lead_score}</span> },
       ]}
       formFields={[...contactFields(language), ...customFields]}
@@ -92,6 +94,7 @@ export function LeadsPage() {
           { key: 'source', label: t('list.source', language), render: (r) => r.source ? tStatus(r.source, language) : '—' },
           { key: 'temperature', label: t('list.temperature', language), render: (r) => <Badge variant={r.temperature === 'hot' ? 'error' : r.temperature === 'warm' ? 'warning' : 'neutral'}>{tStatus(r.temperature, language)}</Badge> },
           { key: 'status', label: t('common.status', language), render: (r) => <Badge variant={r.status === 'converted' ? 'success' : r.status === 'lost' ? 'error' : 'primary'}>{tStatus(r.status, language)}</Badge> },
+          { key: 'last_outcome', label: language === 'fr' ? 'Dernier statut' : 'Last status', render: (r) => r.last_outcome ? <DispositionBadge value={r.last_outcome} fr={language === 'fr'} /> : <span className="text-ink-400">—</span> },
           { key: 'potential_value', label: t('common.value', language), render: (r) => <span className="tabular">{formatAmount((r.potential_value || 0), orgCurrency, language)}</span> },
         ]}
         formFields={[...leadFields(language), ...leadCustomFields]}

@@ -15,7 +15,8 @@ import { RecordFormModal, type FormField } from '@/components/ListPage';
 import { QuickMessageButton } from '@/components/QuickMessageButton';
 import { QuickEmailButton } from '@/components/QuickEmailButton';
 import { DialButton } from '@/components/DialButton';
-import { LogCallButton, DispositionBadge } from '@/components/CallOutcome';
+import { LogCallButton, DispositionBadge, OutcomeModal } from '@/components/CallOutcome';
+import type { InteractionKind } from '@/lib/dispositionsData';
 import { QuickCallButton } from '@/components/QuickCallButton';
 import { useCustomFormFields } from '@/lib/workspace';
 import { CustomerLiveCard } from '@/components/CustomerLiveCard';
@@ -26,6 +27,8 @@ import { getCountryName, formatAmount } from '@/lib/i18n-countries';
 import { triggerWebhooks } from '@/lib/webhooks';
 import { contactFields, companyFields, dealFields, leadFields, quoteFields, invoiceFields } from '@/lib/entityFields';
 import type { Lead } from '@/types';
+
+const OUTCOME_KINDS: InteractionKind[] = ['call', 'email', 'whatsapp', 'sms', 'telegram', 'meeting', 'note'];
 
 type Row = Record<string, unknown> & { id: string };
 
@@ -169,6 +172,15 @@ function useRelated(table: string, column: string, id: string | undefined, selec
   return { rows, reload: load };
 }
 
+/** Reloads a contact / lead when a status is saved anywhere on the page. */
+function useOutcomeReload(reload: () => void) {
+  useEffect(() => {
+    const on = () => reload();
+    window.addEventListener('atlas:outcome-saved', on);
+    return () => window.removeEventListener('atlas:outcome-saved', on);
+  }, [reload]);
+}
+
 const ACTIVITY_TYPES = [
   { value: 'note', icon: StickyNote },
   { value: 'call', icon: PhoneCall },
@@ -185,22 +197,26 @@ export function Timeline({ fk, id }: { fk: 'contact_id' | 'company_id' | 'deal_i
   const [text, setText] = useState('');
   const [when, setWhen] = useState('');
   const [busy, setBusy] = useState(false);
+  const [outcome, setOutcome] = useState<{ id: string; kind: InteractionKind } | null>(null);
 
   async function add() {
     if (!text.trim()) return;
     setBusy(true);
     const firstLine = text.trim().split('\n')[0].slice(0, 120);
     const planned = Boolean(when) && new Date(when) > new Date();
-    const { error } = await supabase.from('activities').insert({
+    const { data: created, error } = await supabase.from('activities').insert({
       type, title: firstLine, description: text.trim(), [fk]: id,
       status: planned ? 'pending' : 'completed', scheduled_at: when ? new Date(when).toISOString() : null,
       completed_at: planned ? null : new Date().toISOString(), performed_by: 'user', user_id: profile?.id || null,
-    });
+    }).select('id').maybeSingle();
     setBusy(false);
     if (error) { alert(error.message); return; }
     triggerWebhooks('activity.created', { [fk]: id, type, title: firstLine });
     setText(''); setWhen('');
     reload();
+    // Every exchange with a client gets a status (planned items get theirs once done).
+    const actId = (created as { id?: string } | null)?.id;
+    if (actId && !planned && (fk === 'contact_id' || fk === 'lead_id') && OUTCOME_KINDS.includes(type as InteractionKind)) setOutcome({ id: actId, kind: type as InteractionKind });
   }
 
   useEffect(() => {
@@ -212,6 +228,7 @@ export function Timeline({ fk, id }: { fk: 'contact_id' | 'company_id' | 'deal_i
   async function complete(a: Row) {
     await supabase.from('activities').update({ status: 'completed', completed_at: new Date().toISOString() }).eq('id', a.id);
     reload();
+    if ((fk === 'contact_id' || fk === 'lead_id') && OUTCOME_KINDS.includes(a.type as InteractionKind)) setOutcome({ id: String(a.id), kind: a.type as InteractionKind });
   }
 
   return (
@@ -250,7 +267,7 @@ export function Timeline({ fk, id }: { fk: 'contact_id' | 'company_id' | 'deal_i
                 <span className={`relative z-[1] flex h-8 w-8 flex-none items-center justify-center rounded-full ring-4 ring-white ${a.performed_by === 'ai' ? 'bg-navy-900 text-white' : pending ? 'bg-warning-50 text-warning-700' : 'bg-ink-100 text-ink-600'}`}><Icon size={14} /></span>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-start justify-between gap-2">
-                    <p className="text-sm font-semibold text-ink-800">{String(a.title || '')} {a.type === 'call' && (a.metadata as Record<string, unknown> | null)?.disposition ? <DispositionBadge value={(a.metadata as Record<string, unknown>).disposition} fr={fr} /> : null}</p>
+                    <p className="text-sm font-semibold text-ink-800">{String(a.title || '')} {(a.metadata as Record<string, unknown> | null)?.disposition ? <DispositionBadge value={(a.metadata as Record<string, unknown>).disposition} fr={fr} /> : null}</p>
                     {pending && <button onClick={() => complete(a)} className="btn-icon h-6 w-6 hover:bg-success-50 hover:text-success-600" title={fr ? 'Marquer fait' : 'Mark done'} aria-label={fr ? 'Marquer fait' : 'Mark done'}><Check size={13} /></button>}
                   </div>
                   {a.description && a.description !== a.title ? <p className="mt-0.5 whitespace-pre-wrap text-sm text-ink-600">{String(a.description)}</p> : null}
@@ -261,6 +278,7 @@ export function Timeline({ fk, id }: { fk: 'contact_id' | 'company_id' | 'deal_i
           })}
         </ol>
       )}
+      {outcome && <OutcomeModal kind={outcome.kind} activityId={outcome.id} onClose={() => setOutcome(null)} onSaved={reload} />}
     </section>
   );
 }
@@ -370,6 +388,7 @@ export function ContactDetailPage() {
   const [editing, setEditing] = useState(false);
   const [adding, setAdding] = useState<AddState>(null);
   const remove = useDelete('contacts', '/app/contacts');
+  useOutcomeReload(reload);
 
   if (loading) return <Loading />;
   if (missing || !row) return <NotFound back="/app/contacts" label={t('nav.contacts', language)} />;
@@ -384,7 +403,7 @@ export function ContactDetailPage() {
       icon={(name[0] || '?').toUpperCase()}
       title={name}
       subtitle={<>{row.job_title ? `${row.job_title}` : ''}{row.job_title && (company || row.company) ? ' · ' : ''}{company ? <Link className="text-primary-700 hover:underline" to={`/app/companies/${company.id}`}>{company.name}</Link> : (row.company as string) || ''}</>}
-      badges={<><Badge variant={statusTone(row.status)}>{tStatus(String(row.status), language)}</Badge>{tags.map(tg => <Badge key={tg} variant="neutral">{tg}</Badge>)}</>}
+      badges={<><Badge variant={statusTone(row.status)}>{tStatus(String(row.status), language)}</Badge>{row.last_outcome ? <span title={fr ? 'Statut après le dernier échange' : 'Status after the last exchange'}><DispositionBadge value={row.last_outcome} fr={fr} /></span> : null}{tags.map(tg => <Badge key={tg} variant="neutral">{tg}</Badge>)}</>}
       actions={<>
         <QuickEmailButton to={row.email as string} name={name} target={{ fk: 'contact_id', id: row.id }} />
         <DialButton contactId={row.id as string} hasPhone={Boolean(row.phone)} />
@@ -628,6 +647,7 @@ export function LeadDetailPage() {
   const [editing, setEditing] = useState(false);
   const [converting, setConverting] = useState(false);
   const remove = useDelete('leads', '/app/leads');
+  useOutcomeReload(reload);
 
   if (loading) return <Loading />;
   if (missing || !row) return <NotFound back="/app/leads" label={t('nav.leads', language)} />;
@@ -641,7 +661,7 @@ export function LeadDetailPage() {
       icon={<UserPlus size={22} />}
       title={name}
       subtitle={[row.title, row.company_name].filter(Boolean).join(' · ')}
-      badges={<><Badge variant={statusTone(row.status)}>{tStatus(String(row.status), language)}</Badge><Badge variant={row.temperature === 'hot' ? 'error' : row.temperature === 'warm' ? 'warning' : 'neutral'}>{tStatus(String(row.temperature), language)}</Badge></>}
+      badges={<><Badge variant={statusTone(row.status)}>{tStatus(String(row.status), language)}</Badge><Badge variant={row.temperature === 'hot' ? 'error' : row.temperature === 'warm' ? 'warning' : 'neutral'}>{tStatus(String(row.temperature), language)}</Badge>{row.last_outcome ? <span title={fr ? 'Statut après le dernier échange' : 'Status after the last exchange'}><DispositionBadge value={row.last_outcome} fr={fr} /></span> : null}</>}
       actions={<>
         {converted && row.converted_contact_id
           ? <Link to={`/app/contacts/${row.converted_contact_id}`} className="btn-secondary btn-sm"><ExternalLink size={14} /> {fr ? 'Voir le contact' : 'Open contact'}</Link>

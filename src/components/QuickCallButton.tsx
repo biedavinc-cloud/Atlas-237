@@ -4,6 +4,7 @@ import { Modal } from '@/components/Modal';
 import { useConnectedProviders, callIntegrationAction } from '@/lib/integrations';
 import { useAuth } from '@/context/AuthContext';
 import { logActivity } from '@/lib/activityLog';
+import { CallOutcomeModal } from '@/components/CallOutcome';
 
 interface QuickCallButtonProps {
   phone?: string | null;
@@ -24,6 +25,7 @@ export function QuickCallButton({ phone, name, record }: QuickCallButtonProps) {
   const fr = language === 'fr';
   const { connected } = useConnectedProviders();
   const [open, setOpen] = useState(false);
+  const [outcomeFor, setOutcomeFor] = useState<string | null>(null);
   const [via, setVia] = useState<'twilio' | 'aircall'>('twilio');
   const [recordCall, setRecordCall] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -49,9 +51,10 @@ export function QuickCallButton({ phone, name, record }: QuickCallButtonProps) {
     setResult(res);
     setBusy(false);
     if (res.ok) {
-      await logActivity({ fk: record.table === 'contacts' ? 'contact_id' : 'lead_id', id: record.id }, 'call',
+      const actId = await logActivity({ fk: record.table === 'contacts' ? 'contact_id' : 'lead_id', id: record.id }, 'call',
         fr ? `Appel sortant${name ? ` · ${name}` : ''}` : `Outbound call${name ? ` · ${name}` : ''}`,
         `${active === 'twilio' ? 'Twilio' : 'Aircall'}${active === 'twilio' && recordCall ? (fr ? ' · enregistré' : ' · recorded') : ''}`);
+      if (actId) { setOpen(false); setOutcomeFor(actId); }
     }
   }
 
@@ -96,6 +99,7 @@ export function QuickCallButton({ phone, name, record }: QuickCallButtonProps) {
           </div>
         </div>
       </Modal>
+      {outcomeFor && <CallOutcomeModal activityId={outcomeFor} onClose={() => setOutcomeFor(null)} />}
     </>
   );
 }
