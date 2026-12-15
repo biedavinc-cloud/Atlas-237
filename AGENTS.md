@@ -1629,5 +1629,14 @@ or inline `lang === 'fr' ? '...' : '...'` ternaries. Key files verified:
   WhatsApp numbers, Telegram bots and the e-mail inbox. The e-mail channel needs the
   inbound address live (Cloudflare Email Routing — owner task) and Resend or a
   white-label domain to reply.
+- **Inbound e-mail is LIVE (077, 2026-12-15)**: two Cloudflare tokens in Vault —
+  `CLOUDFLARE_API_TOKEN` (account token: Pages, DNS) and `CLOUDFLARE_EMAIL_TOKEN`
+  (user token: Email Routing Rules + Workers Scripts edit). `cloudflare-setup`
+  (verify_jwt=false; super admin session or `Bearer <get_cron_secret()>`) tries the
+  main token then the e-mail token for the Worker upload; neither token may call
+  `email/routing/dns` (needs Zone Settings), so it creates the subdomain's 3 MX + SPF
+  records through the DNS API, refusing anything but a strict subdomain of the apex.
+  Verified with a real Resend mail to fintex@in.liafrik.com → conversation, message,
+  activity and notification (test rows deleted).
 - **Trading sync**: `sync_due` also retries API connections in `error` every 30 min
   (one broker timeout used to stop the sync for good); Fintex GETs retry once.
