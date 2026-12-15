@@ -31,7 +31,7 @@ Deno.serve(async (req) => {
   if (!org?.slug) return json({ ok: false, msg: t("Enregistrez d’abord une adresse.", "Save an address first.") }, 400);
   if (!["pro", "enterprise"].includes(org.plan)) return json({ ok: false, msg: t("L’adresse dédiée fait partie des plans Pro et Enterprise.", "A dedicated address is part of the Pro and Enterprise plans.") }, 402);
 
-  const s = await getSecrets(["TENANT_ROOT_DOMAIN", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_ZONE_ID", "CLOUDFLARE_PAGES_PROJECT"]);
+  const s = await getSecrets(["TENANT_ROOT_DOMAIN", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_EMAIL_TOKEN", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_ZONE_ID", "CLOUDFLARE_PAGES_PROJECT"]);
   if (!s.TENANT_ROOT_DOMAIN || !s.CLOUDFLARE_API_TOKEN || !s.CLOUDFLARE_ACCOUNT_ID || !s.CLOUDFLARE_ZONE_ID || !s.CLOUDFLARE_PAGES_PROJECT) {
     return json({ ok: false, msg: t("Adresse réservée. Liafrik doit encore terminer le réglage du domaine de son côté ; elle fonctionnera ensuite sans action de votre part.", "Address reserved. Liafrik still has to finish the domain setup on its side; it will then work without any action from you.") });
   }

@@ -3,7 +3,11 @@
 export type CfKeys = {
   CLOUDFLARE_API_TOKEN?: string; CLOUDFLARE_ACCOUNT_ID?: string; CLOUDFLARE_ZONE_ID?: string;
   INBOUND_EMAIL_DOMAIN?: string;
+  /** Optional second token with "Email Routing Rules: Edit" when the main one lacks it. */
+  CLOUDFLARE_EMAIL_TOKEN?: string;
 };
+/** Token used for Email Routing rules: the dedicated one when set, else the main one. */
+export const emailToken = (k: CfKeys) => k.CLOUDFLARE_EMAIL_TOKEN || k.CLOUDFLARE_API_TOKEN || "";
 
 // deno-lint-ignore no-explicit-any
 export async function cf(token: string, path: string, init: RequestInit = {}): Promise<any> {
@@ -24,16 +28,17 @@ export const INBOUND_WORKER = "atlas-inbound-email";
 /** Literal Email Routing rule <slug>@<domain> → the inbound Worker (catch-all
  *  rules only exist on apex domains, so each workspace gets its own rule). */
 export async function ensureInboundRule(k: CfKeys, slug: string): Promise<{ ok: boolean; msg: string }> {
-  if (!k.CLOUDFLARE_API_TOKEN || !k.CLOUDFLARE_ZONE_ID || !k.INBOUND_EMAIL_DOMAIN) return { ok: false, msg: "inbound e-mail not configured" };
+  const tok = emailToken(k);
+  if (!tok || !k.CLOUDFLARE_ZONE_ID || !k.INBOUND_EMAIL_DOMAIN) return { ok: false, msg: "inbound e-mail not configured" };
   const address = `${slug}@${k.INBOUND_EMAIL_DOMAIN}`.toLowerCase();
   for (let page = 1; page <= 20; page++) {
-    const list = await cf(k.CLOUDFLARE_API_TOKEN, `/zones/${k.CLOUDFLARE_ZONE_ID}/email/routing/rules?per_page=50&page=${page}`);
+    const list = await cf(tok, `/zones/${k.CLOUDFLARE_ZONE_ID}/email/routing/rules?per_page=50&page=${page}`);
     if (!list.success) return { ok: false, msg: cfError(list) };
     // deno-lint-ignore no-explicit-any
     if ((list.result || []).some((r: any) => (r.matchers || []).some((m: any) => String(m.value || "").toLowerCase() === address))) return { ok: true, msg: `${address} ready` };
     if ((list.result || []).length < 50) break;
   }
-  const add = await cf(k.CLOUDFLARE_API_TOKEN, `/zones/${k.CLOUDFLARE_ZONE_ID}/email/routing/rules`, {
+  const add = await cf(tok, `/zones/${k.CLOUDFLARE_ZONE_ID}/email/routing/rules`, {
     method: "POST",
     body: JSON.stringify({ name: `Atlas ${slug}`, enabled: true, matchers: [{ type: "literal", field: "to", value: address }], actions: [{ type: "worker", value: [INBOUND_WORKER] }] }),
   });

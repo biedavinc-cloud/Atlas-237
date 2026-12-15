@@ -61,3 +61,7 @@ verify_jwt = false
 
 [functions.telegram-webhook]
 verify_jwt = false
+
+# cloudflare-setup checks the caller itself (super admin session or the platform cron secret).
+[functions.cloudflare-setup]
+verify_jwt = false

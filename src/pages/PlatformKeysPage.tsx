@@ -152,6 +152,7 @@ const GROUPS: Group[] = [
     fields: [
       { key: 'INBOUND_EMAIL_DOMAIN', label: { fr: 'Domaine de réception', en: 'Receiving domain' }, placeholder: 'in.liafrik.com' },
       { key: 'INBOUND_EMAIL_SECRET', label: { fr: 'Secret partagé', en: 'Shared secret' } },
+      { key: 'CLOUDFLARE_EMAIL_TOKEN', label: { fr: 'Jeton Cloudflare « Email Routing Rules: Edit » (si le jeton principal ne l’a pas)', en: 'Cloudflare token with "Email Routing Rules: Edit" (if the main token lacks it)' } },
     ],
   },
   {
